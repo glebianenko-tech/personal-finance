@@ -1,0 +1,46 @@
+/* UI/UX 1.0, §6.1. Keep the product palette separate from component roles. */
+:root {
+  --primary: #176B57;
+  --background: #F4F6F5;
+  --surface: #FFFFFF;
+  --foreground: #172B29;
+  --muted: #64746F;
+  --border: #E1E7E4;
+  --capital_surface: #183E35;
+  --capital_muted: #C6DDD4;
+  --expense: #A53D38;
+}
+
+@theme inline {
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--surface);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted);
+  --color-border: var(--border);
+  --color-input: var(--muted);
+  --color-ring: var(--primary);
+  --color-destructive: var(--expense);
+  --color-capital-surface: var(--capital_surface);
+  --color-capital-muted: var(--capital_muted);
+  --color-expense: var(--expense);
+}
+
+@theme {
+  --font-sans: system-ui, sans-serif;
+  --text-base: 1rem;
+  --text-sm: 0.875rem;
+  --text-heading: clamp(1.25rem, 0.875rem + 2vw, 1.75rem);
+  --text-amount: clamp(1.75rem, 1.375rem + 2vw, 2.25rem);
+  --radius-card: 1rem;
+  /* 1, 2, 4, 6, 8 steps give 4, 8, 16, 24, 32 px at the default font size. */
+  --spacing: 0.25rem;
+  --spacing-target: 2.75rem;
+}
+
+@utility amount {
+  font-size: var(--text-amount);
+  font-variant-numeric: tabular-nums;
+}

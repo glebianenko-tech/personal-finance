@@ -1,26 +1,8 @@
-body {
-  margin: 0;
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  font-family: system-ui, sans-serif;
-  text-align: center;
-  color: #172f42;
-  background: #f5f8fa;
-}
+@import "tailwindcss" source("./");
+@import "./styles/tokens.css";
 
-main {
-  padding: 1.25rem;
-}
-
-h1 {
-  margin: 0;
-  font-size: clamp(1.75rem, 6vw, 3rem);
-  letter-spacing: -0.035em;
-}
-
-p {
-  margin: 0.75rem 0 0;
-  color: #116957;
+@layer base {
+  body {
+    @apply bg-background font-sans text-base text-foreground;
+  }
 }
