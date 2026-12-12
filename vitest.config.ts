@@ -4,6 +4,8 @@ import viteConfig from './vite.config.ts'
 export default defineConfig(env => mergeConfig(viteConfig(env), {
   test: {
     environment: 'node',
-    include: ['tests/unit/**/*.test.{ts,tsx}'],
+    include: env.mode === 'integration'
+      ? ['tests/integration/**/*.test.ts']
+      : ['tests/unit/**/*.test.{ts,tsx}'],
   },
 }))

@@ -1,0 +1,10 @@
+# Supabase
+.branches
+.temp
+# Local SQL Editor history from Studio
+/snippets/
+
+# dotenvx
+.env.keys
+.env.local
+.env.*.local

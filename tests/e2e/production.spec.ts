@@ -11,6 +11,8 @@ test('production output does not contain test pages, fixture data or test source
   for (const file of files) {
     expect(file).not.toMatch(/fixtures|tests|\.spec\.|\.test\./i)
     const content = readFileSync(join('dist', file), 'utf8')
+    // Report only a boolean and file name, never the contents of a bundle.
+    expect(/(?:localhost|127\.0\.0\.1|\[::1\]):5432\d|sb_(?:publishable|secret)_|postgres(?:ql)?:\/\/|eyJ[\w-]+\.eyJ[\w-]+\./i.test(content), file).toBe(false)
     for (const marker of ['DEV006_UI_FIXTURE', 'PF_FIXTURE_ONLY_006', 'tests/fixtures', 'Только чтение', 'Предварительно']) {
       expect(content.includes(marker), file).toBe(false)
     }

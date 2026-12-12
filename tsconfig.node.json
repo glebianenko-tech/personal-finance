@@ -5,5 +5,5 @@
     "allowImportingTsExtensions": true,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo"
   },
-  "include": ["*.config.ts", "tests/e2e"]
+  "include": ["*.config.ts", "tests/e2e", "scripts"]
 }
