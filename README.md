@@ -4,7 +4,7 @@
 
 ## Состояние проекта
 
-12.12.2026: подготовлены пять проектных артефактов, установлен инструментарий, создан и клонирован приватный репозиторий. Наличие пяти документов в `docs/` подтверждено выводом PowerShell. Приложение, облачный backend, миграции и тесты ещё не созданы. Первый commit и push ещё не подтверждены.
+12.12.2026 — DEV-001–005 выполнены. DEV-005 прошла техническую проверку и принята владельцем. В docs/ шесть документов. Локальная стартовая страница работает без базы данных и внешних API.
 
 ## Документы
 
@@ -13,16 +13,37 @@
 - [Solution Architecture 1.0](docs/03_Solution_Architecture_v1.0.md)
 - [ERD 1.0](docs/04_ERD_v1.0.md)
 - [UI/UX Prototype 1.0](docs/05_UI_UX_Prototype_v1.0.md)
-- [Implementation Plan 1.0 — проект на согласование](docs/06_Implementation_Plan_v1.0.md)
+- [Implementation Plan 1.0 — утверждённый рабочий план](docs/06_Implementation_Plan_v1.0.md)
 - [Инструкции для ИИ](AGENTS.md)
 
 ## Стек
 
-React, TypeScript, Vite, Tailwind CSS, shadcn/ui, vite-plugin-pwa, Recharts; Supabase Auth, PostgreSQL, Edge Functions; ExchangeRate-API; OpenAI API как опциональный fallback; GitHub Actions, Cloudflare Pages; Vitest, Playwright. Версии зависимостей фиксируются при создании приложения.
+React, TypeScript, Vite, Tailwind CSS, shadcn/ui, vite-plugin-pwa, Recharts; Supabase Auth, PostgreSQL, Edge Functions; ExchangeRate-API; OpenAI API как опциональный fallback; GitHub Actions, Cloudflare Pages; Vitest, Playwright. Установленные версии зафиксированы в package-lock.json.
 
 ## Работа на Windows
 
-Текущая папка: `C:\Users\glebi\Projects\personal-finance`. Проверить состояние: `git status`. Открыть редактор: `code .`. Команды выполняются в PowerShell из корня проекта, по одному проверяемому шагу. Инструкции запуска приложения и тестов будут добавлены после DEV-005; сейчас `npm install`/`npm run dev` ещё не предусмотрены, так как package.json не создан.
+Из корня проекта в PowerShell. Для первой установки или после изменения package-lock.json выполните
+
+```powershell
+npm.cmd ci --cache .vite/npm-cache
+```
+
+Запустите локальный сервер
+
+```powershell
+npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Откройте http://127.0.0.1:5173/ и проверьте надпись «Приложение успешно запущено». Остановка сервера — Ctrl+C.
+
+Проверка TypeScript, сборка и просмотр результата
+
+```powershell
+npm.cmd run build
+npm.cmd run preview
+```
+
+После успешной сборки откройте адрес из вывода preview. Проверено с Node.js 26.15.0 и npm 11.21.3.
 
 ## Безопасность и расходы
 
@@ -30,4 +51,4 @@ React, TypeScript, Vite, Tailwind CSS, shadcn/ui, vite-plugin-pwa, Recharts; Sup
 
 ## Следующий шаг
 
-Проверить файлы, настроить имя и email автора Git (при необходимости использовать GitHub no-reply), сделать первый commit и push. Затем DEV-005 по Implementation Plan после согласования необходимых решений. Не создавать облачные проекты и не подключать платный API раньше соответствующей задачи.
+DEV-006 не начата. Для начала требуется отдельное согласование.
