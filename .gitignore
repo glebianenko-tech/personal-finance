@@ -1,0 +1,52 @@
+# Dependencies and build artifacts
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.tsbuildinfo
+.vite/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+secrets/
+credentials/
+
+# Supabase local runtime (keep config and migrations tracked)
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env
+
+# Financial data and database dumps (use dedicated directories)
+/backups/
+/exports/
+/private-data/
+*.dump
+*.backup
+*.sql.gz
+*.sql.enc
+*.dump.enc
+*.sqlite
+*.sqlite3
+
+# Test output and logs
+playwright-report/
+playwright/.cache/
+playwright/.auth/
+test-results/
+*.log
+
+# Editor / OS local state
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
