@@ -1,0 +1,85 @@
+import { spawn } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+type Race = [string, string, string, string, boolean?]
+
+const raceCases: Race[] = [
+  ['opening',
+    "insert into transactions(user_id,type,from_account_id,from_amount,from_amount_eur,fx_status,source,operation_date) values(k(1),'opening',k(19),1,1,'complete','manual',current_date)",
+    "insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,fx_status,source,operation_date) values(k(1),'opening',k(19),1,1,'complete','manual',current_date)", '23505'],
+  ['request',
+    "insert into operation_requests(user_id,idempotency_key,payload_hash) values(k(1),k(94),'test')",
+    "insert into operation_requests(user_id,idempotency_key,payload_hash) values(k(1),k(94),'other')", '23505'],
+  ['sale',
+    "insert into vehicles(user_id,name,acquired_on,sold_transaction_id) values(k(1),'A',current_date,k(61))",
+    "insert into vehicles(user_id,name,acquired_on,sold_transaction_id) values(k(1),'B',current_date,k(61))",'23505'],
+  ['payment',
+    'insert into debt_payments(user_id,debt_id,principal_transaction_id) values(k(1),k(70),k(60))',
+    'insert into debt_payments(user_id,debt_id,principal_transaction_id) values(k(1),k(70),k(60))','23505'],
+  ['opposite roles',
+    'insert into debt_payments(user_id,debt_id,principal_transaction_id) values(k(1),k(70),k(65))',
+    'insert into debt_payments(user_id,debt_id,interest_transaction_id) values(k(1),k(70),k(65))','23514',false],
+  ['category cycle',
+    'update categories set parent_id=k(34) where id=k(33)',
+    'update categories set parent_id=k(33) where id=k(34)','23514'],
+  ['account currency',
+    "insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,fx_status,source,operation_date) values(k(1),'adjustment',k(18),1,1,'complete','manual',current_date)",
+    "update accounts set currency_code='USD' where id=k(18)",'23514'],
+  ['rate change',
+    "insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,to_fx_rate_id,fx_status,source,operation_date) values(k(1),'adjustment',k(17),1,.90,k(42),'complete','manual','2026-01-02')",
+    'update exchange_rates set rate_to_eur=2 where id=k(42)','23514'],
+  ['payment type',
+    'insert into debt_payments(user_id,debt_id,interest_transaction_id) values(k(1),k(70),k(66))',
+    "update transactions set type='adjustment',category_id=null where id=k(66)",'23514'],
+  ['sale type',
+    "insert into vehicles(user_id,name,acquired_on,sold_transaction_id) values(k(2),'C',current_date,k(64))",
+    "update transactions set type='adjustment' where id=k(64)",'23514'],
+  ['history before opening',
+    "insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,fx_status,source,operation_date) values(k(1),'adjustment',k(16),1,1,'complete','manual',current_date)",
+    "insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,fx_status,source,operation_date) values(k(1),'opening',k(16),1,1,'complete','manual',current_date+1)",'23514'],
+]
+
+function session(db: string, name: string, query: string) {
+  const child = spawn('docker',['exec','-i',db,'psql','-XAtq','-U','postgres','-d','postgres',
+    '-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose'],{ windowsHide:true, timeout:30000 })
+  let error = ''
+  child.stderr.on('data', chunk => { error += chunk })
+  child.stdout.resume()
+  const done = new Promise<string>(resolve => {
+    child.on('error', () => resolve('spawn'))
+    child.on('close',code => resolve(code === 0 ? 'ok' : error.match(/ERROR:\s+([0-9A-Z]{5}):/)?.[1] ?? 'psql'))
+  })
+  const statement = query.replace(/\bk\((\d+)\)/g, "md5('dev008-test-$1')::uuid")
+  child.stdin.write("set application_name = '" + name + "'; set statement_timeout='15s'; begin;\n" + statement + ';\n')
+  return { done, finish: () => child.stdin.end('commit;\n') }
+}
+
+// A holds the first write until B demonstrably waits on it. Opposite roles
+// are mutually exclusive by type, so B must fail even before A commits.
+export async function runRaces(db: string, sql: (s: string) => string) {
+  if (db !== 'supabase_db_personal-finance-schema-test') throw new Error('Требуется тестовая БД')
+  async function until(condition: string) {
+    const limit = Date.now() + 10000
+    while (Date.now() < limit) {
+      if (sql('select exists (select from pg_stat_activity where ' + condition + ');') === 't') return
+      await sleep(50)
+    }
+    throw new Error('Не подтверждено пересечение транзакций')
+  }
+  for (const [label, first, second, expected, waits = true] of raceCases) {
+    const a = session(db,'dev008_a',first)
+    let b
+    try {
+      await until("application_name='dev008_a' and state='idle in transaction'")
+      b = session(db,'dev008_b',second)
+      b.finish()
+      if (waits) await until("application_name='dev008_b' and cardinality(pg_blocking_pids(pid))>0")
+      else await b.done
+    } finally {
+      a.finish()
+    }
+    const result = await Promise.all([a.done,b.done])
+    if (result[0] !== 'ok' || result[1] !== expected) throw new Error(label + ' ' + result.join('/'))
+    console.log('Concurrent OK: ' + label + ' ' + expected)
+  }
+}

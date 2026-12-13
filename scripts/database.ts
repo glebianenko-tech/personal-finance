@@ -1,0 +1,181 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { runRaces } from './races.ts'
+import { checkColumns } from './schema.ts'
+
+const command = process.argv[2]
+const rebuild = command === 'rebuild'
+const root = realpathSync(process.cwd())
+const main = 'personal-finance'
+const test = 'personal-finance-schema-test'
+const project = rebuild ? test : main
+const db = 'supabase_db_' + project
+const cliPath = join(root, 'node_modules/supabase/dist/supabase.js')
+const config = readFileSync('supabase/config.jsonc', 'utf8')
+const migrations = readdirSync('supabase/migrations').filter(f => f.endsWith('.sql')).sort()
+const typePath = 'src/lib/supabase/database.types.ts'
+let cwd = root
+
+function run(program: string, args: string[], input?: string) {
+  const result = spawnSync(program, args, {
+    cwd, input, encoding: 'utf8', windowsHide: true, timeout: 240_000, maxBuffer: 8 * 1024 * 1024,
+  })
+  if (result.status !== 0) {
+    // Whitelist test labels and SQLSTATE only. CLI and psql diagnostics can include credentials or rows.
+    const labels = result.stderr?.match(/(?:SQLSTATE |ERROR:\s+)[A-Z0-9]{5}\b|PF_TEST_[a-zA-Z0-9_]+|[0-9]+\.sql:\d+|at character \d+|at line \d+|syntax error|permission denied|not found|unhealthy|timeout|does not exist|not running|already exists/gi)
+    throw new Error([program === 'docker' ? 'Docker ' + args[0] : 'CLI ' + args[1], ...(labels ?? [])].join(' '))
+  }
+  return result.stdout.trim()
+}
+
+function cli(...args: string[]) {
+  return run(process.execPath, [cliPath, ...args, '--workdir', cwd])
+}
+
+const docker = (...args: string[]) => run('docker', args)
+const sql = (input: string) => run('docker', ['exec','-i', db,'psql','-XAtq','-U','postgres','-d','postgres',
+  '-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose'], input)
+const testFile = (name: string) => readFileSync('supabase/tests/database/' + name + '.sql', 'utf8')
+
+function assertTarget() {
+  const identity = docker('inspect','--format','{{.Name}} {{.State.Running}} {{range .Mounts}}{{.Name}} {{end}}',db).split(/\s+/)
+  if (identity[0] !== '/' + db || identity[1] !== 'true' || !identity.slice(2).includes(db)) {
+    throw new Error('Неверный контейнер или том PostgreSQL')
+  }
+}
+
+function generate() {
+  const types = cli('gen','types','--lang','typescript','--schema','public')
+    .replaceAll('\r\n','\n').replace(/[ \t]+$/gm,'') + '\n'
+  if (!types.includes('export type Database') || !types.includes('fx_status') || /postgres(?:ql)?:\/\/|sb_secret_/.test(types)) {
+    throw new Error('Неверный вывод gen types')
+  }
+  return types
+}
+
+// DEV-008 has no persistent users or business data. Refuse to run fixtures
+// against a populated project, and check the same invariant after rollback.
+function assertEmpty() {
+  sql(`do $$
+    declare t regclass; populated boolean;
+    begin
+      for t in select 'auth.users'::regclass union all
+        select oid::regclass from pg_class where relnamespace='public'::regnamespace
+          and relkind='r' and relname <> 'currencies'
+      loop
+        execute format('select exists (select from %s)', t) into populated;
+        if populated then raise exception 'PF_TEST_nonempty_%', t; end if;
+      end loop;
+    end $$;`)
+}
+
+function verify() {
+  assertTarget()
+  const history = sql('select version from supabase_migrations.schema_migrations order by version;')
+  if (history.replaceAll('\r','') !== migrations.map(f => f.split('_')[0]).join('\n')) throw new Error('История миграций')
+  checkColumns(sql)
+  assertEmpty()
+  sql(testFile('structure'))
+  sql('begin;\nset local statement_timeout = \'10s\';\n' + testFile('fixtures') + '\n' + testFile('constraints') + '\nrollback;')
+  for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
+    const actual = sql(`begin isolation level ${level};
+      show transaction_isolation;
+      ${testFile('isolation')}
+      rollback;`)
+    if (actual !== level) throw new Error('Не подтверждён уровень изоляции ' + level)
+  }
+  console.log('TL-008-01 проверено на записях операций и изменениях счетов при четырёх уровнях изоляции.')
+  assertEmpty()
+  console.log('Проверены структура, права ролей, положительные и отрицательные сценарии.')
+}
+
+function resetTestOnly() {
+  if (!rebuild || project !== test || !realpathSync(cwd).startsWith(join(root,'.vite','schema-test-')) ||
+      !readFileSync(join(cwd, 'supabase/config.jsonc'),'utf8').includes('"project_id": "' + test + '"') ||
+      docker('ps','--filter','name=^/supabase_db_' + main + '$','-q')) throw new Error('Сброс запрещён')
+  assertTarget()
+  cli('db','reset','--no-seed')
+  assertTarget()
+}
+
+function snapshot() {
+  verify()
+  // pg_dump generates a fresh restrict key for each dump. Compare everything else, including ACLs.
+  const schema = docker('exec', db, 'pg_dump','-U','postgres','-d','postgres','--schema-only','-n','public','-n','pf_internal')
+    .replace(/^\\(?:un)?restrict .*$/gm,'')
+  const rows = sql("select row_to_json(c) from public.currencies c order by code;")
+  return { schema, rows, types: generate() }
+}
+
+async function isolated() {
+  if (docker('ps','--filter','name=^/supabase_.*_personal-finance(-schema-test)?$','-q')) {
+    throw new Error('Сначала остановите Local и тестовый стек')
+  }
+  const mainVolumes = () => docker('volume','ls','--filter','name=_personal-finance$','--format','{{.Name}} {{.Mountpoint}}')
+  const before = mainVolumes()
+  const parent = resolve('.vite')
+  mkdirSync(parent, { recursive: true })
+  if (realpathSync(parent) !== parent) throw new Error('Недопустимый тестовый каталог')
+  cwd = mkdtempSync(join(parent,'schema-test-'))
+  const target = join(cwd,'supabase')
+  mkdirSync(join(target,'migrations'), { recursive: true })
+  writeFileSync(join(target,'config.jsonc'),config.replace('"project_id": "' + main + '"','"project_id": "' + test + '"'))
+  for (const f of migrations) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
+  try {
+    console.log('Запуск отдельной тестовой базы ' + test)
+    cli('start','-x','logflare,vector,edge-runtime')
+    resetTestOnly()
+    const first = snapshot()
+    sql(testFile('fixtures'))
+    await runRaces(db, sql)
+    resetTestOnly()
+    const second = snapshot()
+    for (const key of ['schema','rows','types'] as const) {
+      if (first[key] !== second[key]) throw new Error('Различие после reset — ' + key)
+    }
+    cli('migration','up')
+    verify()
+    console.log('Два чистых развёртывания совпали. Повторное применение проверено.')
+  } finally {
+    cli('stop')
+  }
+  if (before !== mainVolumes()) throw new Error('Изменился набор томов Local')
+  console.log('Тестовый стек остановлен, тома Local сохранены.')
+}
+
+async function mainTask() {
+  if (process.env.DOCKER_HOST || process.env.SUPABASE_STACK || process.env.SUPABASE_EXPERIMENTAL_STACK_ENABLED ||
+      !/^(?:npipe:\/\/\/\/\.\/pipe\/|unix:\/\/\/)/.test(docker('context','inspect','--format','{{.Endpoints.docker.Host}}')) ||
+      !config.includes('"project_id": "' + main + '"')) throw new Error('Требуется локальный Docker и стандартный проект')
+  if (rebuild) return isolated()
+  assertTarget()
+  switch (command) {
+    case 'migrate':
+      cli('migration','up')
+      console.log('Локальные миграции применены.')
+      break
+    case 'test':
+      verify()
+      break
+    case 'types': {
+      const types = generate()
+      mkdirSync('.vite', { recursive: true })
+      const tmp = '.vite/types-' + process.pid
+      writeFileSync(tmp, types, { flag: 'wx' })
+      renameSync(tmp, typePath)
+      console.log('Типы сгенерированы.')
+      break
+    }
+    case 'types-check':
+      if (readFileSync(typePath,'utf8').replaceAll('\r\n','\n') !== generate()) throw new Error('Обновите типы базы')
+      console.log('Типы актуальны.')
+      break
+    default: throw new Error('Неизвестная команда')
+  }
+}
+
+mainTask().catch((error: Error) => {
+  console.error(error.message)
+  process.exitCode = 1
+})

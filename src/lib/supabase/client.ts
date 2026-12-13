@@ -1,12 +1,13 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { readConfig, type Environment } from './config'
+import type { Database } from './database.types'
 
 export function clientProvider(expected: Environment, env: Record<string, unknown>) {
-  let client: SupabaseClient | undefined
+  let client: SupabaseClient<Database> | undefined
   return () => {
     if (!client) {
       const { url, key } = readConfig(expected, env)
-      client = createClient(url, key, {
+      client = createClient<Database>(url, key, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       })
     }
