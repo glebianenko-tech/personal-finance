@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rename
 import { join, resolve } from 'node:path'
 import { runRaces } from './races.ts'
 import { checkColumns } from './schema.ts'
+import { interactiveOwner, localAuth } from './owner.ts'
+import { checkAuth } from './check-auth.ts'
 
 const command = process.argv[2]
-const rebuild = command === 'rebuild'
+const rebuild = ['rebuild','auth','browser'].includes(command ?? '')
 const root = realpathSync(process.cwd())
 const main = 'personal-finance'
 const test = 'personal-finance-schema-test'
@@ -54,8 +56,7 @@ function generate() {
   return types
 }
 
-// DEV-008 has no persistent users or business data. Refuse to run fixtures
-// against a populated project, and check the same invariant after rollback.
+// Only run DEV-008 fixtures on an empty isolated database.
 function assertEmpty() {
   sql(`do $$
     declare t regclass; populated boolean;
@@ -75,8 +76,12 @@ function verify() {
   const history = sql('select version from supabase_migrations.schema_migrations order by version;')
   if (history.replaceAll('\r','') !== migrations.map(f => f.split('_')[0]).join('\n')) throw new Error('История миграций')
   checkColumns(sql)
+  sql('begin;\n' + testFile('structure') + '\nrollback;')
+  if (!rebuild) {
+    console.log('Проверены структура и права Local без изменения данных.')
+    return
+  }
   assertEmpty()
-  sql(testFile('structure'))
   sql('begin;\nset local statement_timeout = \'10s\';\n' + testFile('fixtures') + '\n' + testFile('constraints') + '\nrollback;')
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
@@ -126,22 +131,35 @@ async function isolated() {
     console.log('Запуск отдельной тестовой базы ' + test)
     cli('start','-x','logflare,vector,edge-runtime')
     resetTestOnly()
-    const first = snapshot()
-    sql(testFile('fixtures'))
-    await runRaces(db, sql)
-    resetTestOnly()
-    const second = snapshot()
-    for (const key of ['schema','rows','types'] as const) {
-      if (first[key] !== second[key]) throw new Error('Различие после reset — ' + key)
+    if (command === 'auth' || command === 'browser') {
+      verify()
+      await checkAuth(db, localAuth(authStatus()), sql, command === 'browser')
+    } else {
+      const first = snapshot()
+      sql(testFile('fixtures'))
+      await runRaces(db, sql)
+      resetTestOnly()
+      const second = snapshot()
+      for (const key of ['schema','rows','types'] as const) {
+        if (first[key] !== second[key]) throw new Error('Различие после reset — ' + key)
+      }
+      cli('migration','up')
+      verify()
+      console.log('Два чистых развёртывания совпали. Повторное применение проверено.')
     }
-    cli('migration','up')
-    verify()
-    console.log('Два чистых развёртывания совпали. Повторное применение проверено.')
   } finally {
     cli('stop')
   }
   if (before !== mainVolumes()) throw new Error('Изменился набор томов Local')
   console.log('Тестовый стек остановлен, тома Local сохранены.')
+}
+
+function authStatus() {
+  const gateway = 'supabase_kong_' + project
+  if (!docker('port',gateway,'8000/tcp').split(/\r?\n/).some(line => /^(127\.0\.0\.1|0\.0\.0\.0):54321$/.test(line))) {
+    throw new Error('Проверьте шлюз Local')
+  }
+  return JSON.parse(cli('status','-o','json'))
 }
 
 async function mainTask() {
@@ -151,6 +169,15 @@ async function mainTask() {
   if (rebuild) return isolated()
   assertTarget()
   switch (command) {
+    case 'create':
+    case 'password':
+      verify()
+      try {
+        await interactiveOwner(db, authStatus(), sql, command)
+      } catch {
+        throw new Error('Операция не подтверждена. Проверьте Local, логин и длину пароля. При частичном создании повторите с тем же логином. При сбросе проверьте пароль и сессии.')
+      }
+      break
     case 'migrate':
       cli('migration','up')
       console.log('Локальные миграции применены.')

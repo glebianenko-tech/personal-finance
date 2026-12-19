@@ -12,7 +12,10 @@ test('production output does not contain test pages, fixture data or test source
     expect(file).not.toMatch(/fixtures|tests|\.spec\.|\.test\./i)
     const content = readFileSync(join('dist', file), 'utf8')
     // Report only a boolean and file name, never the contents of a bundle.
-    expect(/(?:localhost|127\.0\.0\.1|\[::1\]):5432\d|sb_(?:publishable|secret)_|postgres(?:ql)?:\/\/|eyJ[\w-]+\.eyJ[\w-]+\./i.test(content), file).toBe(false)
+    // Exclude the Local origin equality guard and SDK prefix checks, never key values.
+    const executable = content.replace(/!==[`'"]http:\/\/127\.0\.0\.1:54321[`'"]/g, '')
+    expect(/(?:localhost|127\.0\.0\.1|\[::1\]):5432\d|sb_(?:publishable|secret)_[\w-]+|postgres(?:ql)?:\/\/|eyJ[\w-]+\.eyJ[\w-]+\./i.test(executable), file).toBe(false)
+    expect(/fixture009|auth:owner|PF_TEST_|test-login|fixture007/i.test(content), file).toBe(false)
     for (const marker of ['DEV006_UI_FIXTURE', 'PF_FIXTURE_ONLY_006', 'tests/fixtures', 'Только чтение', 'Предварительно']) {
       expect(content.includes(marker), file).toBe(false)
     }

@@ -1,0 +1,120 @@
+import { randomBytes } from 'node:crypto'
+import { exclusive, provision, type localAuth } from './owner.ts'
+import { technicalEmail, isOwner } from '../src/features/auth/login.ts'
+import { browserCheck } from './check-browser.ts'
+
+type Local = ReturnType<typeof localAuth>
+const password = () => randomBytes(24).toString('base64url')
+
+async function denied(auth: Local, token: string, sql: (s: string) => string) {
+  const tables = sql("select tablename from pg_tables where schemaname='public'").split(/\r?\n/)
+  if (tables.length !== 18) return false
+  for (const table of tables) {
+    const response = await fetch(auth.url + '/rest/v1/' + table + '?select=*&limit=1', {
+      headers: { apikey: auth.key, Authorization: 'Bearer ' + token },
+      redirect: 'error', signal: AbortSignal.timeout(5000),
+    })
+    if (![403,404].includes(response.status) || !['42501','PGRST205'].includes((await response.json()).code)) return false
+  }
+  return true
+}
+
+export async function checkAuth(db: string, auth: Local, sql: (v: string) => string, browser: boolean) {
+  let phase = 'изоляция'
+  function check(ok: unknown): asserts ok {
+    if (!ok) throw new Error(phase)
+  }
+  const login = 'fixture009'
+  const email = technicalEmail(login)!
+  const initial = password()
+  const next = password()
+  const credentials = { email, password: initial }
+  const setup = (action: 'password' | 'create') =>
+    exclusive(db, () => provision(auth, sql, login, action, async () => action === 'password' ? next : initial))
+  try {
+    check(db === 'supabase_db_personal-finance-schema-test')
+    if (browser) {
+      phase = 'браузер'
+      await setup('create')
+      await browserCheck(auth.key, login, initial)
+      return
+    }
+    phase = 'блокировка'
+    await exclusive(db, async () => {
+      check(await setup('create').then(() => false, () => true))
+    })
+    phase = 'незавершённое создание'
+    const partial = await provision(auth, s => sql(s.replace('insert into public.user_settings', 'select 1/0; insert into public.user_settings')),
+      login, 'create', async () => initial).then(() => false, () => true)
+    check(partial && sql("select count(*) from public.profiles") === '0')
+    const pending = await auth.client().signInWithPassword(credentials)
+    check(pending.data.user && !isOwner(pending.data.user))
+    phase = 'повтор и значения по умолчанию'
+    const id = await setup('create')
+    check(sql("select count(*) from public.user_settings where base_currency='EUR' and language='ru' and timezone='Europe/Nicosia' and ai_monthly_limit_eur=0 and notifications_enabled and debt_reminder_days=3") === '1')
+    sql('update public.user_settings set debt_reminder_days=7')
+    check(await setup('create') === id)
+    check(await provision(auth, sql, 'second', 'create', async () => initial).then(() => false, () => true))
+    console.log('Блокировка, .invalid, откат, возобновление и повторная инициализация проверены.')
+    phase = 'регистрация и вход'
+    const a = auth.client()
+    const b = auth.client()
+    check((await a.signUp({ email: technicalEmail('other')!, password: initial })).error?.code === 'signup_disabled')
+    check((await a.signInAnonymously()).error?.code === 'anonymous_provider_disabled')
+    check((await a.signInWithPassword({ ...credentials, password: next })).error?.code === 'invalid_credentials')
+    check((await a.signInWithPassword({ ...credentials, email: technicalEmail('other')! })).error?.code === 'invalid_credentials')
+    const first = await a.signInWithPassword(credentials)
+    check(first.data.user && isOwner(first.data.user) && first.data.user.id === id && first.data.session.expires_in === 3600)
+    phase = 'права владельца'
+    check(await denied(auth, first.data.session.access_token, sql))
+    phase = 'обновление и выход'
+    check((await b.signInWithPassword(credentials)).data.session)
+    const refreshed = (await a.refreshSession()).data.session
+    check(refreshed && refreshed.refresh_token !== first.data.session.refresh_token)
+    check(!(await a.signOut({ scope: 'local' })).error)
+    check((await auth.client().refreshSession(refreshed)).error)
+    const old = (await b.refreshSession()).data.session
+    check(old)
+    phase = 'обязательный текущий пароль'
+    const noCurrent = await b.updateUser({ password: password() })
+    console.log('Смена без текущего пароля:', noCurrent.error?.code ?? 'разрешена')
+    check(noCurrent.error)
+    phase = 'восстановление пароля'
+    sql(`insert into public.accounts(id,user_id,name,type,currency_code)
+      select gen_random_uuid(),id,'Test','cash','EUR' from public.profiles;
+      insert into public.transactions(id,user_id,type,to_account_id,to_amount,to_amount_eur,operation_date,fx_status,source)
+      select gen_random_uuid(),user_id,'opening',id,1,1,date '2026-01-10','complete','manual' from public.accounts;`)
+    const snapshot = () => sql(`select row_to_json(p),row_to_json(s),row_to_json(a),row_to_json(t)
+      from public.profiles p join public.user_settings s on p.id=s.user_id
+      join public.accounts a on a.user_id=p.id join public.transactions t on t.to_account_id=a.id`)
+    const before = snapshot()
+    check(await setup('password') === id)
+    check(before && before === snapshot())
+    check((await auth.client().refreshSession(old)).error)
+    check((await a.signInWithPassword(credentials)).error?.code === 'invalid_credentials')
+    check((await a.signInWithPassword({ email, password: next })).data.user?.id === id)
+    check(sql('select debt_reminder_days from public.user_settings') === '7')
+    console.log('Регистрация закрыта. JWT 3600 с, обновление, выход, независимая сессия и отзыв после сброса проверены.')
+    console.log('Профиль, настройки, вымышленный счёт и начальная операция сохранены.')
+    phase = 'посторонний пользователь'
+    const other = { email: technicalEmail('other')!, password: password() }
+    check((await auth.admin.createUser({ ...other, email_confirm: true, user_metadata: { personal_finance_owner: true } })).data.user)
+    const foreign = await auth.client().signInWithPassword(other)
+    check(foreign.data.user && !isOwner(foreign.data.user) && await denied(auth, foreign.data.session.access_token, sql))
+    console.log('Чтение 18 таблиц отклонено для владельца и постороннего. user_metadata не даёт прав.')
+    phase = 'ограничение password grant'
+    // Bounded check of the configured local threshold with synthetic credentials only.
+    let limited = false
+    for (let n = 1; n <= 31; n++) {
+      const res = await fetch(auth.url + '/auth/v1/token?grant_type=password', {
+        method: 'POST', headers: { apikey: auth.key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(credentials), redirect: 'error', signal: AbortSignal.timeout(5000),
+      })
+      if (res.status === 429) { limited = true; console.log('HTTP 429 на запросе', n); break }
+      check(res.status === 400 && (await res.json()).error_code === 'invalid_credentials')
+    }
+    if (!limited) console.log('РИСК: 31 отказ password grant без HTTP 429.')
+  } catch {
+    throw new Error('Проверка Auth не завершена — ' + phase)
+  }
+}

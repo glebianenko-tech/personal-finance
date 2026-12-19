@@ -18,10 +18,12 @@ export default defineConfig({
   },
   projects: [
     { name: 'dev', use: { baseURL: dev }, testIgnore: /production\.spec\.ts$/ },
-    { name: 'preview', use: { baseURL: preview }, testIgnore: /components\.spec\.ts$/ },
+    { name: 'preview', use: { baseURL: preview }, testIgnore: /(components|auth|pin)\.spec\.ts$/ },
   ],
   webServer: [
-    { command: 'npm run dev -- --mode e2e --host 127.0.0.1 --port 5176 --strictPort', url: dev },
+    { command: 'npm run dev -- --mode e2e --host 127.0.0.1 --port 5176 --strictPort', url: dev,
+      env: { VITE_APP_ENV: 'local', VITE_SUPABASE_URL: 'http://127.0.0.1:54321',
+        VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture009' } },
     { command: 'npm run preview -- --mode e2e --host 127.0.0.1 --port 4176 --strictPort', url: preview },
   ],
 })
