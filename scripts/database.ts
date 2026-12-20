@@ -7,7 +7,7 @@ import { interactiveOwner, localAuth } from './owner.ts'
 import { checkAuth } from './check-auth.ts'
 
 const command = process.argv[2]
-const rebuild = ['rebuild','auth','browser'].includes(command ?? '')
+const rebuild = ['rebuild','auth','browser','rls'].includes(command ?? '')
 const root = realpathSync(process.cwd())
 const main = 'personal-finance'
 const test = 'personal-finance-schema-test'
@@ -82,7 +82,8 @@ function verify() {
     return
   }
   assertEmpty()
-  sql('begin;\nset local statement_timeout = \'10s\';\n' + testFile('fixtures') + '\n' + testFile('constraints') + '\nrollback;')
+  sql('begin;\nset local statement_timeout = \'10s\';\n' +
+    ['fixtures','role-probes','constraints'].map(testFile).join('\n') + '\nrollback;')
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
       show transaction_isolation;
@@ -131,9 +132,19 @@ async function isolated() {
     console.log('Запуск отдельной тестовой базы ' + test)
     cli('start','-x','logflare,vector,edge-runtime')
     resetTestOnly()
-    if (command === 'auth' || command === 'browser') {
+    if (command === 'auth' || command === 'browser' || command === 'rls') {
       verify()
-      await checkAuth(db, localAuth(authStatus()), sql, command === 'browser')
+      const auth = localAuth(authStatus())
+      await checkAuth(db, auth, sql, command)
+      if (command === 'rls') {
+        // Run the original Vitest suite against the populated isolated stack.
+        const result = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs','run','--mode','integration'], {
+          cwd: root, windowsHide: true, timeout: 90000, stdio: 'inherit',
+          env: { ...process.env, PF_SCHEMA_TEST: '1', VITE_APP_ENV: 'local',
+            VITE_SUPABASE_URL: auth.url, VITE_SUPABASE_PUBLISHABLE_KEY: auth.key },
+        })
+        if (result.status !== 0) throw new Error('Проверка изолированного API не завершена')
+      }
     } else {
       const first = snapshot()
       sql(testFile('fixtures'))

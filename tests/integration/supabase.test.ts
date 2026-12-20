@@ -17,8 +17,9 @@ it('receives PostgREST OpenAPI with the local publishable key', async () => {
 it('executes SELECT 1 as anon in the local database', () => {
   // Pin Docker to a local socket even if the active context points to a remote host.
   const socket = process.platform === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock'
+  const db = process.env.PF_SCHEMA_TEST === '1' ? 'supabase_db_personal-finance-schema-test' : 'supabase_db_personal-finance'
   const result = spawnSync('docker', [
-    '--host', socket, 'exec', 'supabase_db_personal-finance',
+    '--host', socket, 'exec', db,
     'psql', '-XAtq', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
     '-c', 'BEGIN READ ONLY; SET LOCAL ROLE anon; SELECT 1; ROLLBACK;',
   ], { encoding: 'utf8', timeout: 5000, windowsHide: true })

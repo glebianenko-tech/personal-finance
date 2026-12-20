@@ -2,24 +2,12 @@ import { randomBytes } from 'node:crypto'
 import { exclusive, provision, type localAuth } from './owner.ts'
 import { technicalEmail, isOwner } from '../src/features/auth/login.ts'
 import { browserCheck } from './check-browser.ts'
+import { checkRls, checkReads } from './check-rls.ts'
 
 type Local = ReturnType<typeof localAuth>
 const password = () => randomBytes(24).toString('base64url')
 
-async function denied(auth: Local, token: string, sql: (s: string) => string) {
-  const tables = sql("select tablename from pg_tables where schemaname='public'").split(/\r?\n/)
-  if (tables.length !== 18) return false
-  for (const table of tables) {
-    const response = await fetch(auth.url + '/rest/v1/' + table + '?select=*&limit=1', {
-      headers: { apikey: auth.key, Authorization: 'Bearer ' + token },
-      redirect: 'error', signal: AbortSignal.timeout(5000),
-    })
-    if (![403,404].includes(response.status) || !['42501','PGRST205'].includes((await response.json()).code)) return false
-  }
-  return true
-}
-
-export async function checkAuth(db: string, auth: Local, sql: (v: string) => string, browser: boolean) {
+export async function checkAuth(db: string, auth: Local, sql: (v: string) => string, mode: 'browser'|'auth'|'rls') {
   let phase = 'изоляция'
   function check(ok: unknown): asserts ok {
     if (!ok) throw new Error(phase)
@@ -33,7 +21,7 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
     exclusive(db, () => provision(auth, sql, login, action, async () => action === 'password' ? next : initial))
   try {
     check(db === 'supabase_db_personal-finance-schema-test')
-    if (browser) {
+    if (mode === 'browser') {
       phase = 'браузер'
       await setup('create')
       await browserCheck(auth.key, login, initial)
@@ -49,6 +37,7 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
     check(partial && sql("select count(*) from public.profiles") === '0')
     const pending = await auth.client().signInWithPassword(credentials)
     check(pending.data.user && !isOwner(pending.data.user))
+    await checkReads(auth, pending.data.session.access_token)
     phase = 'повтор и значения по умолчанию'
     const id = await setup('create')
     check(sql("select count(*) from public.user_settings where base_currency='EUR' and language='ru' and timezone='Europe/Nicosia' and ai_monthly_limit_eur=0 and notifications_enabled and debt_reminder_days=3") === '1')
@@ -66,12 +55,16 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
     const first = await a.signInWithPassword(credentials)
     check(first.data.user && isOwner(first.data.user) && first.data.user.id === id && first.data.session.expires_in === 3600)
     phase = 'права владельца'
-    check(await denied(auth, first.data.session.access_token, sql))
+    await checkReads(auth, first.data.session.access_token, id)
+    await checkReads(auth, pending.data.session.access_token)
     phase = 'обновление и выход'
     check((await b.signInWithPassword(credentials)).data.session)
     const refreshed = (await a.refreshSession()).data.session
     check(refreshed && refreshed.refresh_token !== first.data.session.refresh_token)
+    await checkReads(auth, refreshed.access_token, id)
     check(!(await a.signOut({ scope: 'local' })).error)
+    await checkReads(auth, refreshed.access_token)
+    check(refreshed.expires_at && refreshed.expires_at > Date.now()/1000)
     check((await auth.client().refreshSession(refreshed)).error)
     const old = (await b.refreshSession()).data.session
     check(old)
@@ -88,11 +81,16 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
       from public.profiles p join public.user_settings s on p.id=s.user_id
       join public.accounts a on a.user_id=p.id join public.transactions t on t.to_account_id=a.id`)
     const before = snapshot()
+    await checkReads(auth, old.access_token, id)
     check(await setup('password') === id)
+    await checkReads(auth, old.access_token)
+    check(old.expires_at && old.expires_at > Date.now()/1000)
     check(before && before === snapshot())
     check((await auth.client().refreshSession(old)).error)
     check((await a.signInWithPassword(credentials)).error?.code === 'invalid_credentials')
-    check((await a.signInWithPassword({ email, password: next })).data.user?.id === id)
+    const restored = await a.signInWithPassword({ email, password: next })
+    check(restored.data.user?.id === id && restored.data.session)
+    await checkReads(auth, restored.data.session.access_token, id)
     check(sql('select debt_reminder_days from public.user_settings') === '7')
     console.log('Регистрация закрыта. JWT 3600 с, обновление, выход, независимая сессия и отзыв после сброса проверены.')
     console.log('Профиль, настройки, вымышленный счёт и начальная операция сохранены.')
@@ -100,8 +98,14 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
     const other = { email: technicalEmail('other')!, password: password() }
     check((await auth.admin.createUser({ ...other, email_confirm: true, user_metadata: { personal_finance_owner: true } })).data.user)
     const foreign = await auth.client().signInWithPassword(other)
-    check(foreign.data.user && !isOwner(foreign.data.user) && await denied(auth, foreign.data.session.access_token, sql))
-    console.log('Чтение 18 таблиц отклонено для владельца и постороннего. user_metadata не даёт прав.')
+    check(foreign.data.user && !isOwner(foreign.data.user) && foreign.data.session)
+    await checkReads(auth, foreign.data.session.access_token)
+    console.log('Владелец читает 14 таблиц. Посторонний, незавершённый вход и прежние JWT после выхода и сброса не получают данные.')
+    if (mode === 'rls') {
+      phase = 'RLS'
+      await checkRls(auth, sql, restored.data.session, foreign.data.session)
+      return
+    }
     phase = 'ограничение password grant'
     // Bounded check of the configured local threshold with synthetic credentials only.
     let limited = false
@@ -114,7 +118,9 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
       check(res.status === 400 && (await res.json()).error_code === 'invalid_credentials')
     }
     if (!limited) console.log('РИСК: 31 отказ password grant без HTTP 429.')
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && /^PF_TEST_[a-zA-Z0-9_]+$/.test(error.message)) throw error
+    if (error instanceof Error && error.message.startsWith('Docker exec ')) throw error
     throw new Error('Проверка Auth не завершена — ' + phase)
   }
 }

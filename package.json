@@ -20,6 +20,7 @@
     "auth:owner:create": "node scripts/database.ts create",
     "auth:owner:password": "node scripts/database.ts password",
     "test:auth": "node scripts/database.ts auth",
+    "test:rls": "node scripts/database.ts rls",
     "test:e2e:auth": "node scripts/database.ts browser",
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",

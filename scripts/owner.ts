@@ -22,7 +22,11 @@ export function localAuth(status: Record<string, unknown>) {
       global: { fetch: (input, init) => fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(10000) }) },
     }).auth
   }
-  return { admin: client(secret).admin, client, url, key }
+  return { admin: client(secret).admin, client, url, key,
+    serviceRequest: (path: string, init: RequestInit) => fetch(url + '/rest/v1/' + path, {
+      ...init, headers: { ...init.headers, apikey: secret }, redirect: 'error', signal: AbortSignal.timeout(10000),
+    }),
+  }
 }
 
 // Hold the same database lock across Auth HTTP calls and profile initialization,
