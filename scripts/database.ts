@@ -21,7 +21,10 @@ let cwd = root
 
 function run(program: string, args: string[], input?: string) {
   const result = spawnSync(program, args, {
-    cwd, input, encoding: 'utf8', windowsHide: true, timeout: 240_000, maxBuffer: 8 * 1024 * 1024,
+    cwd, input, encoding: 'utf8', windowsHide: true,
+    // A fresh CI runner downloads all the Supabase images on the first start.
+    timeout: program === process.execPath && args[1] === 'start' ? 600_000 : 240_000,
+    maxBuffer: 8 * 1024 * 1024,
   })
   if (result.status !== 0) {
     // Whitelist test labels and SQLSTATE only. CLI and psql diagnostics can include credentials or rows.
@@ -54,6 +57,13 @@ function generate() {
     throw new Error('Неверный вывод gen types')
   }
   return types
+}
+
+function checkTypes(generated: string) {
+  if (readFileSync(typePath,'utf8').replaceAll('\r\n','\n') !== generated) {
+    throw new Error('Обновите типы базы в ' + typePath)
+  }
+  console.log('Типы актуальны.')
 }
 
 // Only run DEV-008 fixtures on an empty isolated database.
@@ -115,11 +125,16 @@ function snapshot() {
 }
 
 async function isolated() {
-  if (docker('ps','--filter','name=^/supabase_.*_personal-finance(-schema-test)?$','-q')) {
-    throw new Error('Сначала остановите Local и тестовый стек')
-  }
+  const running = () => docker('ps','--filter','name=^/supabase_.*_personal-finance(-schema-test)?$','-q')
+  if (running()) throw new Error('Сначала остановите Local и тестовый стек')
   const mainVolumes = () => docker('volume','ls','--filter','name=_personal-finance$','--format','{{.Name}} {{.Mountpoint}}')
   const before = mainVolumes()
+  function stopAndVerify() {
+    cli('stop')
+    if (running()) throw new Error('После остановки остались контейнеры проекта')
+    if (before !== mainVolumes()) throw new Error('Изменился набор томов Local')
+    console.log('Тестовый стек остановлен, тома Local сохранены.')
+  }
   const parent = resolve('.vite')
   mkdirSync(parent, { recursive: true })
   if (realpathSync(parent) !== parent) throw new Error('Недопустимый тестовый каталог')
@@ -154,15 +169,14 @@ async function isolated() {
       for (const key of ['schema','rows','types'] as const) {
         if (first[key] !== second[key]) throw new Error('Различие после reset — ' + key)
       }
+      checkTypes(second.types)
       cli('migration','up')
       verify()
       console.log('Два чистых развёртывания совпали. Повторное применение проверено.')
     }
   } finally {
-    cli('stop')
+    stopAndVerify()
   }
-  if (before !== mainVolumes()) throw new Error('Изменился набор томов Local')
-  console.log('Тестовый стек остановлен, тома Local сохранены.')
 }
 
 function authStatus() {
@@ -206,8 +220,7 @@ async function mainTask() {
       break
     }
     case 'types-check':
-      if (readFileSync(typePath,'utf8').replaceAll('\r\n','\n') !== generate()) throw new Error('Обновите типы базы')
-      console.log('Типы актуальны.')
+      checkTypes(generate())
       break
     default: throw new Error('Неизвестная команда')
   }

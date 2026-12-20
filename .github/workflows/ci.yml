@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PW_BROWSER: chromium
+
+jobs:
+  application:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Controlled failure for DEV-011.A (temporary Vitest fixture)
+        run: |
+          echo "import { it, expect } from 'vitest'" > tests/unit/ci-negative.test.ts
+          echo "it('DEV-011.A controlled failure', () => expect(1).toBe(2))" >> tests/unit/ci-negative.test.ts
+      - name: ESLint, Vitest, TypeScript, production build and Playwright
+        run: npm run check
+      - name: Verify Vite servers stopped
+        if: always()
+        run: |
+          listeners=$(ss -H -ltn '( sport = :5176 or sport = :4176 )')
+          test -z "$listeners"
+          echo "Vite listeners remaining: 0"
+
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Require an empty local Docker project and block external Supabase connections
+        id: isolation
+        shell: bash
+        run: |
+          test -z "$DOCKER_HOST"
+          socket=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+          test "$socket" = unix:///var/run/docker.sock
+          filter='name=^/?supabase_.*_personal-finance(-schema-test)?$'
+          containers=$(docker ps -aq --filter "$filter")
+          volumes=$(docker volume ls -q --filter "$filter")
+          networks=$(docker network ls -q --filter "$filter")
+          test -z "$containers$volumes$networks"
+          # BUG-007-01. Drop incoming TCP connections before Docker port forwarding.
+          interface=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+          test -n "$interface"
+          for firewall in iptables ip6tables; do
+            sudo "$firewall" -w -t raw -I PREROUTING -i "$interface" -p tcp --syn --dport 54320:54329 -j DROP
+          done
+      - name: Controlled failure for DEV-011.A (temporary type drift)
+        run: echo '// DEV-011.A controlled drift' >> src/lib/supabase/database.types.ts
+      - name: Rebuild twice, run SQL and concurrency tests, verify types against Git
+        run: |
+          git ls-files --error-unmatch src/lib/supabase/database.types.ts
+          npm run test:db:rebuild
+          git diff --quiet HEAD -- src/lib/supabase/database.types.ts
+      - name: RLS, Data API and integration tests
+        run: npm run test:rls
+      - name: Supabase Auth
+        run: npm run test:auth
+      - name: Browser with real local Auth and PIN
+        run: npm run test:e2e:auth
+      - name: Clean and verify the disposable test stack
+        if: always() && steps.isolation.outcome == 'success'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          # Only this job's initially empty test project on the hosted VM.
+          export DOCKER_HOST=unix:///var/run/docker.sock
+          filter='name=^/?supabase_.*_personal-finance-schema-test$'
+          containers=$(docker ps -aq --filter "$filter")
+          if [[ -n "$containers" ]]; then
+            docker rm -f $containers >/dev/null
+            echo "::error::Fallback cleanup was required"
+          fi
+          volumes=$(docker volume ls -q --filter "$filter")
+          if [[ -n "$volumes" ]]; then
+            docker volume rm $volumes >/dev/null
+          fi
+          networks=$(docker network ls -q --filter "$filter")
+          if [[ -n "$networks" ]]; then
+            docker network rm $networks >/dev/null
+          fi
+          remaining=$(docker ps -aq --filter "$filter")
+          saved=$(docker volume ls -q --filter "$filter")
+          attached=$(docker network ls -q --filter "$filter")
+          listeners=$(ss -H -ltn '( sport = :5177 or ( sport >= :54320 and sport <= :54329 ) )')
+          test -z "$remaining$saved$attached$listeners"
+          echo "Test containers, volumes, networks and listeners remaining: 0"
+          test -z "$containers"
