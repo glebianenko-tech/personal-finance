@@ -26,6 +26,8 @@
     "test:e2e": "npm run build && playwright test",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
+    "preview:deploy": "node scripts/preview-deploy.ts",
+    "preview:owner": "node scripts/preview-owner.ts",
     "check": "npm run lint && npm run test && npm run test:e2e"
   },
   "dependencies": {
