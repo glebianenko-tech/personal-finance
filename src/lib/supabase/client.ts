@@ -15,6 +15,11 @@ export async function logout() {
 
 async function authFetch(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(input instanceof Request ? input.url : input)
+  if (url.pathname.startsWith('/rest/v1/rpc/')) {
+    const timeout = AbortSignal.timeout(15000)
+    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+    return fetch(input, { ...init, signal, redirect: 'error', cache: 'no-store' })
+  }
   if (!url.pathname.startsWith('/auth/v1/')) return fetch(input, init)
   const timeout = AbortSignal.timeout(8000)
   const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout

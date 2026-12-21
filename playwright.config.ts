@@ -18,7 +18,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'dev', use: { baseURL: dev }, testIgnore: /production\.spec\.ts$/ },
-    { name: 'preview', use: { baseURL: preview }, testIgnore: /(components|auth|pin)\.spec\.ts$/ },
+    { name: 'preview', use: { baseURL: preview }, testIgnore: /(components|auth|pin|accounts)\.spec\.ts$/ },
   ],
   webServer: [
     { command: 'npm run dev -- --mode e2e --host 127.0.0.1 --port 5176 --strictPort', url: dev,

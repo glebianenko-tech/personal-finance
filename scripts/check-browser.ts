@@ -35,6 +35,46 @@ export async function browserCheck(key: string, login: string, password: string)
     await page.locator('#confirmation').fill(pin)
     await page.getByText('Установить PIN').click()
     await page.getByText('Вы вошли в приложение').waitFor()
+    const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+    await click('Добавить счёт')
+    await page.getByLabel('Шаблон').selectOption({ label:'Revolut USD' })
+    await page.locator('#name').fill('Browser fixture')
+    await page.locator('#amount').fill('-1234,56')
+    // Drop the reply only after the actual database transaction succeeded.
+    let firstKey = ''
+    let replayed = false
+    await page.route('**/rpc/create_account*',async route => {
+      const key = route.request().postDataJSON().request_key
+      if (firstKey) {
+        replayed = key === firstKey
+        return route.continue()
+      }
+      firstKey = key
+      const res = await route.fetch()
+      if (!res.ok()) return route.fulfill({ response:res })
+      await route.abort()
+    })
+    await click('Сохранить')
+    await click('Повторить сохранение')
+    await page.getByText(/Списание/).waitFor()
+    if (!replayed || !await page.getByText('Архивировать',{ exact:true }).isDisabled()) throw new Error()
+    await click('Редактировать')
+    if (!await page.getByLabel('Тип счёта').isDisabled() || !await page.getByLabel('Валюта').isDisabled()) throw new Error()
+    await page.locator('#name').fill('Locked fixture')
+    await click('Сохранить')
+    await page.getByRole('heading',{ name:'Locked fixture' }).waitFor()
+    await click('К списку')
+    await page.getByText('Locked fixture').waitFor()
+    if (await page.getByText('−1 234,56 USD').count() !== 1) throw new Error()
+    await click('Добавить счёт')
+    await page.locator('#name').fill('Archive fixture')
+    await page.locator('#amount').fill('0')
+    await click('Сохранить')
+    await click('Архивировать')
+    await click('Подтвердить архивирование')
+    await page.getByRole('button',{ name:/Archive fixture/ }).click()
+    await page.getByText('В архиве · Только просмотр').waitFor()
+    console.log('Реальный RPC — потеря ответа после записи, повтор, изменение и архив проверены.')
     const times = await page.evaluate(async () => {
       const { derivePin } = await import('/src/features/auth/pin.ts' as string)
       const results: number[] = []
@@ -59,7 +99,13 @@ export async function browserCheck(key: string, login: string, password: string)
       page.waitForResponse(response => response.url().includes('grant_type=refresh_token') && response.ok()),
       page.reload(),
     ])
+    const checkHidden = async (tab:Page) => {
+      if (await tab.getByText(/Locked fixture|Archive fixture|1 234,56|First edit/).count()) throw new Error()
+    }
+    await page.locator('#pin').waitFor()
+    await checkHidden(page)
     await unlock(page)
+    await page.getByText('Locked fixture').waitFor()
     console.log('Вход, PIN, автоматическое обновление и перезагрузка с реальным Auth проверены.')
     // Transfer the browser storage in memory only. Never write session files or traces.
     const storageState = await page.context().storageState({ indexedDB: true })
@@ -74,15 +120,32 @@ export async function browserCheck(key: string, login: string, password: string)
       await unlock(tab)
     }
     console.log('Новый процесс с сохранённым хранилищем и две вкладки проверены.')
+    for (const tab of [first,second]) {
+      await tab.getByText('Locked fixture').click()
+      await tab.getByText('Редактировать',{ exact:true }).click()
+      await tab.locator('#description').fill(tab === first ? 'First edit' : 'Stale edit')
+    }
+    await first.getByText('Сохранить',{ exact:true }).click()
+    await first.getByText('First edit').waitFor()
+    await second.getByText('Сохранить',{ exact:true }).click()
+    await second.getByText(/Счёт изменён в другой вкладке/).waitFor()
+    await second.getByText('Обновить данные').click()
+    await second.getByText('First edit').waitFor()
+    console.log('Две вкладки — устаревшие реквизиты отклонены, подтверждённое изменение сохранено.')
     await context.setOffline(true)
-    for (const tab of [first, second]) await tab.getByText('Нет подключения к интернету').waitFor()
+    for (const tab of [first, second]) {
+      await tab.getByText('Нет подключения к интернету').waitFor()
+      await checkHidden(tab)
+    }
     await context.setOffline(false)
     await unlock(first)
+    await first.getByText('Locked fixture').waitFor()
     await context.route('**/auth/v1/logout**', route => route.abort('failed'))
     await first.getByText('Выйти').click()
     await first.getByText(/не подтверждено/).waitFor()
     for (const tab of [first, second]) {
       await tab.locator('#login').waitFor()
+      await checkHidden(tab)
       await tab.reload()
       await tab.locator('#login').waitFor()
       if (await tab.evaluate(() => Boolean(localStorage.getItem('personal-finance.auth.v1')))) throw new Error()
@@ -110,6 +173,9 @@ export async function browserCheck(key: string, login: string, password: string)
     await first.goBack()
     await first.locator('#login').waitFor()
     console.log('Штатный выход и возврат назад проверены.')
+  } catch (error) {
+    const line = error instanceof Error && error.stack?.match(/check-browser\.ts:(\d+)/)?.[1]
+    throw new Error('PF_TEST_browser_line_' + (line || 'unknown'))
   } finally {
     await browser.close()
     await server.close()

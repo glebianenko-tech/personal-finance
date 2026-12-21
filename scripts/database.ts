@@ -7,7 +7,7 @@ import { interactiveOwner, localAuth } from './owner.ts'
 import { checkAuth } from './check-auth.ts'
 
 const command = process.argv[2]
-const rebuild = ['rebuild','auth','browser','rls'].includes(command ?? '')
+const rebuild = ['rebuild','auth','browser','rls','isolated-types'].includes(command ?? '')
 const root = realpathSync(process.cwd())
 const main = 'personal-finance'
 const test = 'personal-finance-schema-test'
@@ -28,7 +28,7 @@ function run(program: string, args: string[], input?: string) {
   })
   if (result.status !== 0) {
     // Whitelist test labels and SQLSTATE only. CLI and psql diagnostics can include credentials or rows.
-    const labels = result.stderr?.match(/(?:SQLSTATE |ERROR:\s+)[A-Z0-9]{5}\b|PF_TEST_[a-zA-Z0-9_]+|[0-9]+\.sql:\d+|at character \d+|at line \d+|syntax error|permission denied|not found|unhealthy|timeout|does not exist|not running|already exists/gi)
+    const labels = result.stderr?.match(/(?:SQLSTATE |ERROR:\s+)[A-Z0-9]{5}\b|PF_TEST_[a-zA-Z0-9_]+|[0-9]+\.sql:\d+|at character \d+|line \d+|syntax error|permission denied(?: for (?:schema|function|table) [a-z_]+)?|not found|unhealthy|timeout|does not exist|not running|already exists/gi)
     throw new Error([program === 'docker' ? 'Docker ' + args[0] : 'CLI ' + args[1], ...(labels ?? [])].join(' '))
   }
   return result.stdout.trim()
@@ -57,6 +57,15 @@ function generate() {
     throw new Error('Неверный вывод gen types')
   }
   return types
+}
+
+function writeTypes() {
+  const types = generate()
+  mkdirSync('.vite', { recursive: true })
+  const tmp = '.vite/types-' + process.pid
+  writeFileSync(tmp, types, { flag: 'wx' })
+  renameSync(tmp, typePath)
+  console.log('Типы сгенерированы.')
 }
 
 function checkTypes(generated: string) {
@@ -93,7 +102,7 @@ function verify() {
   }
   assertEmpty()
   sql('begin;\nset local statement_timeout = \'10s\';\n' +
-    ['fixtures','role-probes','constraints'].map(testFile).join('\n') + '\nrollback;')
+    ['fixtures','role-probes','constraints','accounts'].map(testFile).join('\n') + '\nrollback;')
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
       show transaction_isolation;
@@ -147,6 +156,11 @@ async function isolated() {
     console.log('Запуск отдельной тестовой базы ' + test)
     cli('start','-x','logflare,vector,edge-runtime')
     resetTestOnly()
+    if (command === 'isolated-types') {
+      verify()
+      writeTypes()
+      return
+    }
     if (command === 'auth' || command === 'browser' || command === 'rls') {
       verify()
       const auth = localAuth(authStatus())
@@ -210,15 +224,9 @@ async function mainTask() {
     case 'test':
       verify()
       break
-    case 'types': {
-      const types = generate()
-      mkdirSync('.vite', { recursive: true })
-      const tmp = '.vite/types-' + process.pid
-      writeFileSync(tmp, types, { flag: 'wx' })
-      renameSync(tmp, typePath)
-      console.log('Типы сгенерированы.')
+    case 'types':
+      writeTypes()
       break
-    }
     case 'types-check':
       checkTypes(generate())
       break

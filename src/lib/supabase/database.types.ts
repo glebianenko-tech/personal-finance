@@ -484,7 +484,18 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            [_ in never]: never
+            "archive_account":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
+"create_account":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
+"read_accounts":
+{ Args: { "account_id"?: string }; Returns: Json
+                           },
+"update_account":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           }
           }
           Enums: {
             [_ in never]: never

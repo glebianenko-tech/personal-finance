@@ -25,8 +25,11 @@ export function sessionController(render: (value: State) => void) {
   let hiddenAt: number | undefined
   let backgroundTimer: number | undefined
   let processing = false
+  // In-memory state can survive a PIN challenge, never a session change.
+  let scope = {}
 
   function forget() {
+    scope = {}
     const previous = id
     id = fresh = grant = challenge = ''
     if (previous) void removePin(previous)
@@ -53,6 +56,7 @@ export function sessionController(render: (value: State) => void) {
   async function leave(reason = '') {
     if (leaving) return
     leaving = true
+    scope = {}
     version++
     window.clearTimeout(timer)
     show({ status: 'leaving' })
@@ -289,5 +293,5 @@ export function sessionController(render: (value: State) => void) {
     window.removeEventListener('pageshow', resume)
     document.removeEventListener('visibilitychange', visible)
   }
-  return { start, stop, login, leave, verify, pinAction }
+  return { start, stop, login, leave, verify, pinAction, sessionScope: () => scope }
 }

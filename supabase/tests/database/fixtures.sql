@@ -3,6 +3,8 @@ create function pg_temp.k(i int) returns uuid language sql immutable as $$
   select md5('dev008-test-' || i)::uuid
 $$;
 insert into auth.users(id) values (pg_temp.k(1)),(pg_temp.k(2));
+update auth.users set raw_app_meta_data='{"personal_finance_owner":true}',is_anonymous=false where id=pg_temp.k(1);
+insert into auth.sessions(id,user_id,created_at,updated_at) values(pg_temp.k(120),pg_temp.k(1),now(),now());
 insert into public.profiles(id,display_name) values (pg_temp.k(1),'Test A'),(pg_temp.k(2),'Test B');
 insert into public.user_settings(user_id) values (pg_temp.k(1)),(pg_temp.k(2));
 
@@ -11,6 +13,7 @@ select pg_temp.k(i),pg_temp.k(owner_id),'Test',kind,currency from (values
  (10,1,'bank','EUR'),(11,1,'cash','EUR'),(12,1,'wallet','USD'),(13,1,'cash','RUB'),
  (14,1,'loan','EUR'),(15,1,'receivable','EUR'),(16,1,'cash','EUR'),(17,1,'bank','USD'),
  (18,1,'bank','EUR'),(19,1,'bank','EUR'),(20,2,'cash','EUR'),(21,2,'loan','EUR')
+ ,(121,1,'bank','EUR'),(122,1,'bank','EUR'),(123,1,'bank','EUR'),(124,1,'bank','EUR'),(125,1,'bank','EUR')
 ) v(i,owner_id,kind,currency);
 
 insert into public.categories(id,user_id,name,type)

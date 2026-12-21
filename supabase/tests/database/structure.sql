@@ -21,7 +21,7 @@ begin
                 and (not convalidated or (contype='f' and confdeltype not in ('a','r'))))
      or (select count(*) from pg_policies where schemaname='public') <> 14
      or exists (select from pg_class where relnamespace='public'::regnamespace and relkind in ('v','m','S','f','p'))
-     or exists (select from pg_proc where pronamespace='public'::regnamespace)
+     or (select count(*) from pg_proc where pronamespace='public'::regnamespace) <> 4
   then raise exception 'PF_TEST_structure'; end if;
 
   if exists (
@@ -43,7 +43,7 @@ begin
     or exists (select from public.currencies where decimal_places<>2 or not is_active)
   then raise exception 'PF_TEST_currencies'; end if;
 
-  if (select count(*) from pg_proc where pronamespace='pf_internal'::regnamespace) <> 11
+  if (select count(*) from pg_proc where pronamespace='pf_internal'::regnamespace) <> 12
     or (select count(*) from pg_class where relnamespace='pf_internal'::regnamespace) <> 1
     or not exists (select from pg_class where oid='pf_internal.current_session'::regclass
       and relkind='v' and relnatts=1 and reloptions @> array['security_barrier=true'])
@@ -62,9 +62,11 @@ begin
     then raise exception 'PF_TEST_schema_%',client; end if;
     if exists (
       select from pg_proc where pronamespace='pf_internal'::regnamespace and
-        (prosecdef or has_function_privilege(client,oid,'EXECUTE WITH GRANT OPTION')
+        (prosecdef <> (oid='pf_internal.write_account(text,uuid,jsonb)'::regprocedure)
+         or has_function_privilege(client,oid,'EXECUTE WITH GRANT OPTION')
          or has_function_privilege(client,oid,'EXECUTE') <>
-           (client='authenticated' and oid='pf_internal.is_active_owner()'::regprocedure))
+           (client='authenticated' and oid in ('pf_internal.is_active_owner()'::regprocedure,
+             'pf_internal.write_account(text,uuid,jsonb)'::regprocedure)))
     ) then raise exception 'PF_TEST_functions_%',client; end if;
     foreach obj in array array['auth.users','auth.sessions','pf_internal.current_session'] loop
       allowed := client='authenticated' and obj='pf_internal.current_session';
@@ -119,7 +121,17 @@ begin
       or has_schema_privilege(r.oid,'public','CREATE') <> (admin or r.rolname='pg_database_owner')
       or exists (select from pg_proc where pronamespace='pf_internal'::regnamespace
         and has_function_privilege(r.oid,oid,'EXECUTE') <>
-          (admin or (r.rolname='authenticated' and proname='is_active_owner')))
+          (admin or (r.rolname='authenticated' and proname in ('is_active_owner','write_account'))))
+      or exists (select from pg_proc where oid in (
+        'public.read_accounts(uuid)'::regprocedure,'public.create_account(uuid,jsonb)'::regprocedure,
+        'public.update_account(uuid,jsonb)'::regprocedure,'public.archive_account(uuid,jsonb)'::regprocedure,
+        'pf_internal.write_account(text,uuid,jsonb)'::regprocedure)
+        and (proowner <> 'postgres'::regrole or proconfig is distinct from array['search_path=""']
+          or prosecdef <> (pronamespace='pf_internal'::regnamespace)
+          or prorettype <> 'jsonb'::regtype
+          or exists(select from aclexplode(proacl) where grantee=0)
+          or has_function_privilege(r.oid,oid,'EXECUTE') <> (admin or r.rolname='authenticated')
+          or (not admin and has_function_privilege(r.oid,oid,'EXECUTE WITH GRANT OPTION'))))
     then raise exception 'PF_TEST_role_surface_%',r.rolname; end if;
     for t in select oid,relname from pg_class where relnamespace='public'::regnamespace and relkind='r' loop
       if has_any_column_privilege(r.oid,t.oid,'SELECT') <> (reader or

@@ -3,7 +3,27 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 type Race = [string, string, string, string, boolean?]
 
+const owner = `select set_config('request.jwt.claims',jsonb_build_object('sub',k(1),'session_id',k(120),
+  'exp',extract(epoch from now())+3600,'role','authenticated','app_metadata',
+  jsonb_build_object('personal_finance_owner',true))::text,true); set local role authenticated;`
+const fields = '{"name":"Test","currency_code":"EUR","type":"bank","institution":null,"description":null}'
+const move = (id: number) => `insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,fx_status,source,operation_date)
+  values(k(1),'adjustment',k(${id}),1,1,'complete','manual',current_date)`
+function change(id: number, patch?: string) {
+  const action = patch ? 'update' : 'archive'
+  const next = patch ? `, 'fields','${fields}'::jsonb || '${patch}'::jsonb` : ''
+  return owner + `select public.${action}_account(gen_random_uuid(),jsonb_build_object(
+    'id',k(${id}),'expected','${fields}'::jsonb || '{"archived_at":null}'::jsonb${next}))`
+}
+const create = owner + `select public.create_account(k(128),jsonb_build_object(
+  'fields','${fields}'::jsonb,'amount','1','date','2026-01-01'))`
 const raceCases: Race[] = [
+  ['same command',create,create,'ok'],
+  ['stale edit',change(121,'{"description":"X"}'),change(121,'{"name":"Y"}'),'P0001'],
+  ['archive before movement',change(122),move(122),'23514'],
+  ['movement before archive',move(123),change(123),'P0001'],
+  ['movement before currency',move(124),change(124,'{"currency_code":"USD"}'),'P0001'],
+  ['currency before movement',change(125,'{"currency_code":"USD"}'),move(125),'23514'],
   ['opening',
     "insert into transactions(user_id,type,from_account_id,from_amount,from_amount_eur,fx_status,source,operation_date) values(k(1),'opening',k(19),1,1,'complete','manual',current_date)",
     "insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,fx_status,source,operation_date) values(k(1),'opening',k(19),1,1,'complete','manual',current_date)", '23505'],
@@ -82,4 +102,11 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     if (result[0] !== 'ok' || result[1] !== expected) throw new Error(label + ' ' + result.join('/'))
     console.log('Concurrent OK: ' + label + ' ' + expected)
   }
+  sql(`do $$ begin
+    if (select count(*) from audit_log l join operation_requests r on r.id=l.request_id
+        where r.idempotency_key=md5('dev008-test-128')::uuid) <> 2
+      or exists(select from accounts a join transactions t on a.id=t.to_account_id where a.archived_at is not null)
+      or not exists(select from accounts where id=md5('dev008-test-121')::uuid and description='X' and name='Test')
+    then raise exception 'PF_TEST_account_races'; end if;
+  end $$;`)
 }

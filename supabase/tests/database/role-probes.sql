@@ -10,7 +10,8 @@ begin
     execute format('set local role %I',client);
     foreach probe in array array[
       'select * from auth.users limit 0','select * from auth.sessions limit 0',
-      'select * from pf_internal.current_session','select pf_internal.is_active_owner()'
+      'select * from pf_internal.current_session','select pf_internal.is_active_owner()',
+      'select pf_internal.write_account(null,null,null)'
     ] loop
       begin
         execute probe;

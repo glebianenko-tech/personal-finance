@@ -40,6 +40,17 @@ const key = (table: string) => table === 'currencies' ? 'code' : table === 'user
 // A still correctly signed, revoked JWT reaches RLS. Require zero rows, not a
 // transport error, and prove that the same endpoint returns the active profile.
 export async function checkReads(auth: Local, token: string, owner?: string, sql?: Sql) {
+  const actor = { role: owner ? 'owner' : 'other', token } as const
+  const accounts = await request(auth, actor,'rpc/read_accounts')
+  const data = await accounts.json()
+  expect(accounts.ok && (owner ? Array.isArray(data) : data === null),'rpc_session')
+  if (!owner) {
+    const write = await request(auth,actor,'rpc/create_account',{
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ request_key:crypto.randomUUID(), payload:{} }),
+    })
+    expect(write.status === 403 && (await write.json()).code === '42501','rpc_session_write')
+  }
   for (const table of tables) {
     const response = await request(auth, { role: owner ? 'owner' : 'other', token }, table + '?select=*', {
       headers: { Prefer: 'count=exact' },
@@ -175,5 +186,51 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
     await checkReads(auth, owner.token, flag === true ? a : undefined)
   }
   expect(before === snapshot(),'final_snapshot')
+  await checkAccounts(auth,sql,owner,b)
   console.log('Проверены связанные выборки, RPC, закрытые схемы и актуальный логический признак владельца.')
+}
+
+async function checkAccounts(auth: Local, sql: Sql, actor: Actor, foreign: string) {
+  const call = async (action: string, args: object, failure?: string) => {
+    const res = await request(auth,actor,'rpc/' + action,{
+      method:'POST',headers:{ 'Content-Type':'application/json' },body:JSON.stringify(args),
+    })
+    const body = await res.json()
+    expect(failure ? !res.ok && body.message === failure : res.ok && body,
+      'account_' + action + '_' + res.status)
+    return body
+  }
+  const id = sql(`select id from accounts where user_id='${foreign}' and type='cash' limit 1`)
+  expect((await call('read_accounts',{ account_id:id })).length === 0,'foreign_read')
+  await call('archive_account',{ request_key:crypto.randomUUID(),payload:{ id } },'unavailable')
+  const fields = { name:'Local',type:'wallet',currency_code:'USD',institution:null,description:null }
+  const create = (amount: string, currency_code: string) => ({
+    request_key:crypto.randomUUID(),payload:{ fields:{ ...fields,currency_code },amount,date:'2026-01-01' },
+  })
+  for (const [amount, currency] of [['-9999999999999999.99','USD'],['9999999999999999.99','EUR'],['0.01','RUB']] as const) {
+    const args = create(amount,currency)
+    const first = await call('create_account',args)
+    const again = await call('create_account',args)
+    expect(JSON.stringify(first) === JSON.stringify(again) && first.balance === amount &&
+      first.opening.amount === amount && first.opening.eur === (currency === 'EUR' ? amount : null),'decimal')
+    const side = amount.startsWith('-') ? 'from_amount' : 'to_amount'
+    expect(sql(`select count(*) from audit_log l join operation_requests r on r.id=l.request_id
+      where r.idempotency_key='${args.request_key}' and jsonb_typeof(r.result->'balance')='string'
+        and (l.entity_type='accounts' or jsonb_typeof(l.new_data->'${side}')='string')`) === '2','audit')
+    await call('create_account',{ ...args,payload:{ ...args.payload,amount:'1' } },'payload_conflict')
+    await call('update_account',{ request_key:crypto.randomUUID(),payload:{
+      id:first.id,expected:first.snapshot,fields:{ ...fields,currency_code:currency,type:'cash' },
+    } },'account_history')
+  }
+  const empty = await call('create_account',create('0','EUR'))
+  expect(!empty.history && empty.balance === '0.00' && empty.opening === null,'zero')
+  const edit = { request_key:crypto.randomUUID(),payload:{ id:empty.id,expected:empty.snapshot,
+    fields:{ ...fields,name:'Edited',type:'savings' } } }
+  const changed = await call('update_account',edit)
+  expect(changed.snapshot.name === 'Edited' && changed.snapshot.currency_code === 'USD','edit')
+  await call('update_account',{ ...edit,request_key:crypto.randomUUID() },'stale_account')
+  const archived = await call('archive_account',{ request_key:crypto.randomUUID(),
+    payload:{ id:empty.id,expected:changed.snapshot } })
+  expect(archived.snapshot.archived_at && !(await call('update_account',edit)).snapshot.archived_at,'original_result')
+  console.log('RPC счетов — проверены точность, аудит, повторы, конфликты, история, изменение и архив.')
 }

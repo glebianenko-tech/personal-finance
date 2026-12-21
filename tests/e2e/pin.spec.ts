@@ -30,6 +30,7 @@ async function start(page: Page, pin: string) {
 }
 
 test.beforeEach(async ({ context }) => {
+  await context.route('**/rpc/read_accounts*', route => route.fulfill({ json:[] }))
   await context.route('**/auth/v1/**', async route => {
     const url = new URL(route.request().url())
     const user = { id: 'alice', app_metadata: { personal_finance_owner: true } }
