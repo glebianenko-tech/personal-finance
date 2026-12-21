@@ -17,7 +17,18 @@ function change(id: number, patch?: string) {
 }
 const create = owner + `select public.create_account(k(128),jsonb_build_object(
   'fields','${fields}'::jsonb,'amount','1','date','2026-01-01'))`
+const rate = owner + `select public.add_manual_rate(gen_random_uuid(),
+  '{"date":"2026-01-01","currency":"RUB","value":"0.01"}')`
+const fill = owner + `select public.complete_missing_fx(gen_random_uuid(),jsonb_build_object('items',jsonb_build_array(
+  jsonb_build_object('id',k(68),'side','to','version',1,'rate',
+    (select id from exchange_rates where currency_code='RUB' and source='manual')))))`
 const raceCases: Race[] = [
+  ['daily FX reservation', "insert into pf_internal.fx_runs(id) values(k(150))",
+    "insert into pf_internal.fx_runs(id) values(k(151))",'23505'],
+  ['single FX claim', "select public.claim_fx_run(k(150))",
+    "do $$ begin if public.claim_fx_run(k(150)) then raise exception 'duplicate'; end if; end $$",'ok'],
+  ['manual duplicate',rate,rate,'ok'],
+  ['conversion version',fill,fill,'P0001'],
   ['same command',create,create,'ok'],
   ['stale edit',change(121,'{"description":"X"}'),change(121,'{"name":"Y"}'),'P0001'],
   ['archive before movement',change(122),move(122),'23514'],
@@ -103,6 +114,9 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     console.log('Concurrent OK: ' + label + ' ' + expected)
   }
   sql(`do $$ begin
+    if (select count(*) from audit_log where entity_id=md5('dev008-test-68')::uuid and action='update')<>1
+      or (select count(*) from exchange_rates where source='manual' and currency_code='RUB')<>1
+      then raise exception 'PF_TEST_fx_races'; end if;
     if (select count(*) from audit_log l join operation_requests r on r.id=l.request_id
         where r.idempotency_key=md5('dev008-test-128')::uuid) <> 2
       or exists(select from accounts a join transactions t on a.id=t.to_account_id where a.archived_at is not null)

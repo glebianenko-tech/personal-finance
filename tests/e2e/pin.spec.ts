@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { randomInt, randomUUID } from 'node:crypto'
+import { accountData } from './fx'
 
 function code() {
   return '0' + String(randomInt(1000)).padStart(3, '0')
@@ -30,7 +31,7 @@ async function start(page: Page, pin: string) {
 }
 
 test.beforeEach(async ({ context }) => {
-  await context.route('**/rpc/read_accounts*', route => route.fulfill({ json:[] }))
+  await context.route('**/rpc/read_account_overview*', route => route.fulfill({ json:accountData([]) }))
   await context.route('**/auth/v1/**', async route => {
     const url = new URL(route.request().url())
     const user = { id: 'alice', app_metadata: { personal_finance_owner: true } }

@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { setupFx,checkFx } from './check-fx.ts'
 import { runRaces } from './races.ts'
 import { checkColumns } from './schema.ts'
 import { interactiveOwner, localAuth } from './owner.ts'
 import { checkAuth } from './check-auth.ts'
 
 const command = process.argv[2]
-const rebuild = ['rebuild','auth','browser','rls','isolated-types'].includes(command ?? '')
+const rebuild = ['rebuild','auth','browser','rls','isolated-types','fx'].includes(command ?? '')
 const root = realpathSync(process.cwd())
 const main = 'personal-finance'
 const test = 'personal-finance-schema-test'
@@ -28,7 +29,7 @@ function run(program: string, args: string[], input?: string) {
   })
   if (result.status !== 0) {
     // Whitelist test labels and SQLSTATE only. CLI and psql diagnostics can include credentials or rows.
-    const labels = result.stderr?.match(/(?:SQLSTATE |ERROR:\s+)[A-Z0-9]{5}\b|PF_TEST_[a-zA-Z0-9_]+|[0-9]+\.sql:\d+|at character \d+|line \d+|syntax error|permission denied(?: for (?:schema|function|table) [a-z_]+)?|not found|unhealthy|timeout|does not exist|not running|already exists/gi)
+    const labels = result.stderr?.match(/(?:SQLSTATE |ERROR:\s+)[A-Z0-9]{5}\b|PF_TEST_[a-zA-Z0-9_]+|[0-9]+\.sql:\d+|at character \d+|line \d+|syntax error|permission denied(?: for (?:schema|function|table) [a-z_]+)?|not found|unhealthy|timeout|does not exist|not running|already exists|[a-z]+Error\b|no such file|connection refused|port is already allocated|failed to [a-z]+|not available|not ready/gi)
     throw new Error([program === 'docker' ? 'Docker ' + args[0] : 'CLI ' + args[1], ...(labels ?? [])].join(' '))
   }
   return result.stdout.trim()
@@ -103,6 +104,8 @@ function verify() {
   assertEmpty()
   sql('begin;\nset local statement_timeout = \'10s\';\n' +
     ['fixtures','role-probes','constraints','accounts'].map(testFile).join('\n') + '\nrollback;')
+  sql('begin;\n' + testFile('fixtures') + '\ngrant execute on function pg_temp.k(integer) to authenticated;\n' +
+    testFile('fx') + '\nrollback;')
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
       show transaction_isolation;
@@ -122,6 +125,22 @@ function resetTestOnly() {
   assertTarget()
   cli('db','reset','--no-seed')
   assertTarget()
+}
+
+function upgradeFx(target: string, deferred: string[]) {
+  if (project !== test || command !== 'fx' || deferred.length !== 2) throw new Error('PF_TEST_upgrade_target')
+  assertTarget()
+  assertEmpty()
+  sql(testFile('fixtures'))
+  sql(`insert into public.transactions(user_id,type,to_account_id,to_amount,operation_date,fx_status,source)
+    values(md5('dev008-test-1')::uuid,'opening',md5('dev008-test-17')::uuid,42,'2026-01-01','missing','manual')`)
+  const snapshot = () => sql(`select md5(jsonb_agg(to_jsonb(t) order by id)::text) from public.transactions t`)
+  const before = snapshot()
+  for (const f of deferred) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
+  cli('migration','up')
+  if (before !== snapshot()) throw new Error('PF_TEST_upgrade_history')
+  console.log('Обновление 011 → 013 сохранило операции и не заполнило пропуски без подтверждения.')
+  resetTestOnly()
 }
 
 function snapshot() {
@@ -150,12 +169,32 @@ async function isolated() {
   cwd = mkdtempSync(join(parent,'schema-test-'))
   const target = join(cwd,'supabase')
   mkdirSync(join(target,'migrations'), { recursive: true })
-  writeFileSync(join(target,'config.jsonc'),config.replace('"project_id": "' + main + '"','"project_id": "' + test + '"'))
-  for (const f of migrations) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
+  const isolatedConfig = config.replace('"project_id": "' + main + '"','"project_id": "' + test + '"')
+  if (command !== 'fx') {
+    mkdirSync(join(target,'functions','refresh-fx'),{ recursive:true })
+    for (const file of ['index.ts','handler.ts']) {
+      writeFileSync(join(target,'functions','refresh-fx',file),readFileSync(join('supabase/functions/refresh-fx',file)))
+    }
+  }
+  writeFileSync(join(target,'config.jsonc'),command === 'fx' ? setupFx(target,isolatedConfig) : isolatedConfig)
+  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_')) : []
+  for (const f of migrations) {
+    if (!deferred.includes(f)) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
+  }
   try {
     console.log('Запуск отдельной тестовой базы ' + test)
-    cli('start','-x','logflare,vector,edge-runtime')
+    cli('start','-x',command === 'fx' ? 'logflare,vector' : 'logflare,vector,edge-runtime')
     resetTestOnly()
+    if (command === 'fx') {
+      upgradeFx(target,deferred)
+      verify()
+      assertTarget()
+      run('docker',['exec','-i',db,'psql','-XAtq','-U','supabase_admin','-d','postgres',
+        '-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose'],readFileSync('supabase/ops/fx_extension_access.sql','utf8'))
+      await checkFx(db,sql)
+      sql('begin;\n' + testFile('structure') + '\nrollback;')
+      return
+    }
     if (command === 'isolated-types') {
       verify()
       writeTypes()

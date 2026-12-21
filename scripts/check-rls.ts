@@ -44,7 +44,17 @@ export async function checkReads(auth: Local, token: string, owner?: string, sql
   const accounts = await request(auth, actor,'rpc/read_accounts')
   const data = await accounts.json()
   expect(accounts.ok && (owner ? Array.isArray(data) : data === null),'rpc_session')
+  for (const name of ['read_account_overview','read_pending_fx']) {
+    const res = await request(auth,actor,'rpc/'+name)
+    const result = await res.json()
+    expect(res.ok && (owner ? Array.isArray(name==='read_pending_fx' ? result : result?.accounts) : result===null),name)
+  }
   if (!owner) {
+    for (const name of ['add_manual_rate','complete_missing_fx']) {
+      const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify({ request_key:crypto.randomUUID(),payload:{} }) })
+      expect(res.status===403 && (await res.json()).code==='42501','denied_'+name)
+    }
     const write = await request(auth,actor,'rpc/create_account',{
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ request_key:crypto.randomUUID(), payload:{} }),
@@ -163,6 +173,14 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   await checkGraphql(auth, other, a, graphql)
   console.log(graphql ? 'GraphQL — профили изолированы.' : 'GraphQL отключён. Проверен отказ без данных.')
   for (const actor of actors) {
+    for (const name of actor.role==='service_role' ?
+      ['read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
+      const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify(name.startsWith('read_') ? {} : name.endsWith('_run') ?
+          { run_id:crypto.randomUUID(),...(name==='finish_fx_run' ? { body:null,failure:'network' } : {}) } :
+          { request_key:crypto.randomUUID(),payload:{} }) })
+      expect([401,403,404].includes(res.status) && ['42501','PGRST202'].includes((await res.json()).code),'permissions_'+name)
+    }
     const rpc = await request(auth, actor, 'rpc/is_active_owner', { method: 'POST' })
     expect(rpc.status === 404 && (await rpc.json()).code === 'PGRST202','rpc_' + actor.role)
     for (const [schema,object] of [['auth','users'],['auth','sessions'],['pf_internal','current_session']] as const) {
@@ -232,5 +250,20 @@ async function checkAccounts(auth: Local, sql: Sql, actor: Actor, foreign: strin
   const archived = await call('archive_account',{ request_key:crypto.randomUUID(),
     payload:{ id:empty.id,expected:changed.snapshot } })
   expect(archived.snapshot.archived_at && !(await call('update_account',edit)).snapshot.archived_at,'original_result')
+  const manual = { request_key:crypto.randomUUID(),payload:{ date:'2026-01-01',currency:'USD',value:'0.999999999999' } }
+  const rate = await call('add_manual_rate',manual)
+  expect((await call('add_manual_rate',manual)).id === rate.id,'manual_replay')
+  const rows = await call('read_pending_fx',{})
+  const side = rows.find((row:{ name:string; currency:string }) => row.name==='Local' && row.currency==='USD')
+  expect(side?.quote?.value==='0.999999999999' && side.eur==='9999999999989999.99','pending_precision')
+  const fill = { request_key:crypto.randomUUID(),payload:{ items:[
+    { id:side.id,version:side.version,side:side.side,rate:rate.id },
+  ] } }
+  await call('complete_missing_fx',{ ...fill,payload:{ items:[{ ...fill.payload.items[0],id }] } },'stale_fx')
+  expect((await call('complete_missing_fx',fill)).changed===1,'complete_fx')
+  expect((await call('complete_missing_fx',fill)).changed===1,'complete_replay')
+  const report = await call('read_account_overview',{})
+  expect(report.rates.USD.quote.value==='0.999999999999' && report.total===null &&
+    report.accounts.some((row:{eur:string})=>row.eur==='-9999999999989999.99'),'overview_precision')
   console.log('RPC счетов — проверены точность, аудит, повторы, конфликты, история, изменение и архив.')
 }

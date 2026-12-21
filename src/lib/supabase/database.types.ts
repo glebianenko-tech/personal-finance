@@ -484,14 +484,32 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "archive_account":
+            "add_manual_rate":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
+"archive_account":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
+"claim_fx_run":
+{ Args: { "run_id": string }; Returns: boolean
+                           },
+"complete_missing_fx":
 { Args: { "payload": Json,"request_key": string }; Returns: Json
                            },
 "create_account":
 { Args: { "payload": Json,"request_key": string }; Returns: Json
                            },
+"finish_fx_run":
+{ Args: { "body": string,"failure": string,"run_id": string }; Returns: string
+                           },
+"read_account_overview":
+{ Args: { "account_id"?: string }; Returns: Json
+                           },
 "read_accounts":
 { Args: { "account_id"?: string }; Returns: Json
+                           },
+"read_pending_fx":
+{ Args: Record<PropertyKey, never>; Returns: Json
                            },
 "update_account":
 { Args: { "payload": Json,"request_key": string }; Returns: Json

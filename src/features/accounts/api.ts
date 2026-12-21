@@ -24,13 +24,6 @@ export function validAccount(item: unknown): item is Account {
       (opening.eur === null || amount(opening.eur))))
 }
 
-export async function readAccounts(id?: string) {
-  const { data,error,status } = await getSupabase().rpc('read_accounts',id ? { account_id:id } : {},{ get:true })
-  if (status === 401 || status === 403 || (!error && data === null)) return 'expired'
-  if (error || !Array.isArray(data) || !data.every(validAccount)) throw new Error('read')
-  return data as Account[]
-}
-
 export async function writeAccount(request: Pending) {
   const { data,error,status } = await getSupabase().rpc(request.action,{
     request_key:request.key,payload:request.payload,
@@ -38,6 +31,7 @@ export async function writeAccount(request: Pending) {
   if (status === 401 || status === 403) return 'expired'
   if (error) {
     if (error.code === 'P0001') return error.message
+    if (error.code === '22003') return 'overflow'
     if (error.code === '22008') return 'invalid_date'
     return 'unknown'
   }

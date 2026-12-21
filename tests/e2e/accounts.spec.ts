@@ -1,5 +1,44 @@
 import { test,expect,type Page } from '@playwright/test'
 import { randomInt,randomUUID } from 'node:crypto'
+import { accountData } from './fx'
+
+test('stale and incomplete totals, attribution, manual rate validation and retry',async ({page}) => {
+  await page.setViewportSize({ width:320,height:800 })
+  const data = accountData([item])
+  const calls:string[] = []
+  const quote = { id:randomUUID(),date:'2026-01-02',received:'2026-01-02T22:05:00Z',
+    value:'0.010000000000',source:'exchangerate-api' }
+  await page.route('**/rpc/read_account_overview*',route => route.fulfill({ json:{
+    ...data,known:'17.50',state:'http_429',rates:{ ...data.rates,RUB:{ quote,stale:true } },
+  } }))
+  await page.route('**/rpc/read_pending_fx*',route => route.fulfill({ json:[] }))
+  await page.route('**/rpc/add_manual_rate',async route => {
+    calls.push(route.request().postData()!)
+    if (calls.length===1) return route.abort()
+    await route.fulfill({ json:{ id:randomUUID() } })
+  })
+  await login(page)
+  await expect(page.getByText('Оценка в EUR неполная')).toBeVisible()
+  await expect(page.getByText(/Исключены из итога/)).toContainText(item.snapshot.name)
+  await expect(page.getByText(/По известным счетам/)).toContainText('17,50 €')
+  await expect(page.getByRole('link',{ name:'Rates By Exchange Rate API' })).toHaveAttribute('href','https://www.exchangerate-api.com')
+  await page.getByRole('button',{ name:'Курсы валют' }).click()
+  await expect(page.getByText(/Курс устарел/)).toContainText('02.01.2026')
+  await expect(page.getByText(/Получен 03.01.2026 00:05/)).toBeVisible()
+  await page.locator('#fx-date').fill('02012026')
+  await page.locator('#fx-value').fill('0,0000000000001')
+  await page.getByText('Проверить курс').click()
+  await expect(page.getByRole('alert')).toContainText('12 дробных')
+  await page.locator('#fx-value').fill('0,123456789012')
+  await page.getByText('Проверить курс').click()
+  await page.getByText('Подтвердить курс').click()
+  await page.getByText('Повторить сохранение').click()
+  await expect(page.getByText('Курс сохранён')).toBeVisible()
+  expect(calls).toHaveLength(2)
+  expect(calls[0]).toBe(calls[1])
+  expect(JSON.parse(calls[0]!).payload).toEqual({ value:'0.123456789012',date:'2026-01-02',currency:'USD' })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
 
 const item = {
   id:randomUUID(),history:true,future:false,balance:'9999999999999999.99',opening:null,
@@ -17,7 +56,7 @@ test.beforeEach(async ({ context }) => {
     const token = 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.test'
     await route.fulfill({ json:{ user,access_token:token,refresh_token:randomUUID(),expires_in:3600 } })
   })
-  await context.route('**/rpc/read_accounts*',route => route.fulfill({ json:[item] }))
+  await context.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData([item]) }))
 })
 
 async function login(page:Page, pin?:string) {
@@ -41,7 +80,7 @@ for (const [width,locale,timezoneId] of [
     let submitted = ''
     const saved = { ...item,opening:{ date:'2024-02-29',amount:'1.00',eur:null },balance:'0.00',
       snapshot:{ ...item.snapshot,archived_at:'2026-07-01T20:59:00Z' } }
-    await page.route('**/rpc/read_accounts*',route => route.fulfill({ json:submitted ? [saved] : [] }))
+    await page.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData(submitted ? [saved] : []) }))
     await page.route('**/rpc/create_account*',route => {
       submitted = route.request().postDataJSON().payload.date
       return route.fulfill({ json:saved })
@@ -72,11 +111,11 @@ for (const [width,locale,timezoneId] of [
 
 test('financial data removed on PIN lock and logout, no read before unlock',async ({page}) => {
   let reads = 0
-  page.on('request',req => { if (req.url().includes('read_accounts')) reads++ })
+  page.on('request',req => { if (req.url().includes('read_account_overview')) reads++ })
   const pin = String(randomInt(10000)).padStart(4,'0')
   await page.setViewportSize({ width:320,height:720 })
   await login(page,pin)
-  const name = page.getByText(item.snapshot.name)
+  const name = page.getByText(item.snapshot.name,{ exact:true })
   await expect(name).toBeVisible()
   await expect(page.getByText('9 999 999 999 999 999,99 USD')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
@@ -98,7 +137,7 @@ test('financial data removed on PIN lock and logout, no read before unlock',asyn
 
 test('empty list, templates, validation and duplicate clicks, same retry after network loss',async ({page,context}) => {
   const calls:string[] = []
-  await page.route('**/rpc/read_accounts*',route => route.fulfill({ json:calls.length > 1 ? [item] : [] }))
+  await page.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData(calls.length > 1 ? [item] : []) }))
   await page.route('**/rpc/create_account*',async route => {
     calls.push(route.request().postData()!)
     if (calls.length > 1) return route.fulfill({ json:item })
@@ -133,8 +172,8 @@ test('empty list, templates, validation and duplicate clicks, same retry after n
 
 test('stale form offers refresh and preserves a concurrent edit',async ({page}) => {
   let changed = false
-  await page.route('**/rpc/read_accounts*',route => route.fulfill({
-    json:[changed ? { ...item,snapshot:{ ...item.snapshot,name:'Другой вариант' } } : item],
+  await page.route('**/rpc/read_account_overview*',route => route.fulfill({
+    json:accountData([changed ? { ...item,snapshot:{ ...item.snapshot,name:'Другой вариант' } } : item]),
   }))
   await page.route('**/rpc/update_account',route => {
     expect(route.request().postDataJSON().payload.expected).toEqual(item.snapshot)
@@ -142,7 +181,7 @@ test('stale form offers refresh and preserves a concurrent edit',async ({page}) 
     return route.fulfill({ status:400,json:{ code:'P0001',message:'stale_account' } })
   })
   await login(page)
-  await page.getByText(item.snapshot.name).click()
+  await page.getByText(item.snapshot.name,{ exact:true }).click()
   await page.getByText('Редактировать').click()
   await page.locator('#name').fill('Вариант')
   await page.getByText('Сохранить').click()
@@ -152,18 +191,18 @@ test('stale form offers refresh and preserves a concurrent edit',async ({page}) 
 })
 
 test('a failed read shows a retry, an empty archive has no demo rows',async ({page}) => {
-  await page.route('**/rpc/read_accounts*',route => route.fulfill({
+  await page.route('**/rpc/read_account_overview*',route => route.fulfill({
     status:400,json:{ code:'P0001',message:'fixture error' },
   }))
   await login(page)
   await expect(page.getByRole('alert')).toContainText('Не удалось загрузить счета')
   await expect(page.locator('body')).not.toContainText('0,00')
-  await page.unroute('**/rpc/read_accounts*')
+  await page.unroute('**/rpc/read_account_overview*')
   await page.getByText('Повторить загрузку').click()
-  await expect(page.getByText(item.snapshot.name)).toBeVisible()
+  await expect(page.getByText(item.snapshot.name,{ exact:true })).toBeVisible()
   await page.getByText('Архив',{ exact:true }).click()
   await expect(page.getByText('Архив пуст')).toBeVisible()
-  await expect(page.getByText(item.snapshot.name)).toHaveCount(0)
+  await expect(page.getByText(item.snapshot.name,{ exact:true })).toHaveCount(0)
 })
 
 test('logout during an in-flight save clears the retry for the next session',async ({page}) => {
@@ -189,23 +228,23 @@ test('logout during an in-flight save clears the retry for the next session',asy
   await page.locator('#password').fill(randomUUID())
   await page.getByText('Войти',{ exact:true }).click()
   await page.getByText('Пропустить').click()
-  await expect(page.getByText(item.snapshot.name)).toBeVisible()
+  await expect(page.getByText(item.snapshot.name,{ exact:true })).toBeVisible()
   await expect(page.getByText('Повторить сохранение')).toHaveCount(0)
 })
 
 test('late read after logout never reaches the page', async ({page}) => {
   let release!: () => void
   const delay = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/rpc/read_accounts*',async route => {
+  await page.route('**/rpc/read_account_overview*',async route => {
     await delay
-    await route.fulfill({ json:[item] })
+    await route.fulfill({ json:accountData([item]) })
   })
   await login(page)
   await expect(page.getByText('Загружаем счета…')).toBeVisible()
   await page.getByText('Выйти').click()
   await expect(page.locator('#login')).toBeVisible()
-  const response = page.waitForResponse('**/rpc/read_accounts*')
+  const response = page.waitForResponse('**/rpc/read_account_overview*')
   release()
   await response
-  await expect(page.getByText(item.snapshot.name)).toHaveCount(0)
+  await expect(page.getByText(item.snapshot.name,{ exact:true })).toHaveCount(0)
 })

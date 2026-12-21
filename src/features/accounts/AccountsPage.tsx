@@ -5,11 +5,15 @@ import { displayDate, displayTimestamp } from '@/lib/dateTime'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { primary } from '@/features/auth/LoginPage'
 import { AccountForm } from './AccountForm'
-import { pending, readAccounts, writeAccount, type Command, type Pending } from './api'
+import { pending, writeAccount, type Command, type Pending } from './api'
+import { overview, pendingFx, type Overview, type Valued } from '@/features/fx/api'
+import { Attribution, quotation, RatesPanel, Summary } from '@/features/fx/RatesPanel'
 import { kinds, money, type Account } from './model'
 
 const outline = 'min-h-target rounded-md border border-input px-3 font-medium text-primary'
+const loadError = 'Не удалось загрузить счета. Проверьте подключение.'
 const messages: Record<string,string> = {
+  overflow:'Эквивалент в EUR слишком велик. Проверьте сумму и курс.',
   stale_account:'Счёт изменён в другой вкладке или на другом устройстве.',
   account_history:'У счёта есть история. Изменить валюту или тип нельзя.',
   nonzero_balance:'Для архива нужен нулевой остаток.',
@@ -28,9 +32,9 @@ function Balance({ item }: { item: Account }) {
 }
 
 function AccountList({ items, archived, open, add }: {
-  items:Account[]; archived:boolean; open:(id:string) => void; add:() => void
+  items:Valued[]; archived:boolean; open:(id:string) => void; add:() => void
 }) {
-  const groups = new Map<string,Account[]>()
+  const groups = new Map<string,Valued[]>()
   for (const item of items) {
     if (Boolean(item.snapshot.archived_at) !== archived) continue
     const name = item.snapshot.institution || kinds[item.snapshot.type]
@@ -52,22 +56,23 @@ function AccountList({ items, archived, open, add }: {
         {rows.map(item => <button key={item.id} onClick={() => open(item.id)}
           className="grid min-w-0 grid-cols-[1fr_auto] items-center gap-2 p-4 text-left first:rounded-t-card last:rounded-b-card hover:bg-background">
           <span className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <span>{item.snapshot.name}</span><Balance item={item} />
+            <span>{item.snapshot.name}</span><span className="grid justify-items-end"><Balance item={item} />
+              {item.snapshot.currency_code !== 'EUR' && <span className="text-sm">{item.eur === null ?
+                'Нет курса' : '≈ '+money(item.eur,'EUR')}</span>}
+            </span>
           </span>
           <ChevronRight className="text-primary" size={18} aria-hidden="true" />
         </button>)}
       </Card>
     </section>)}
-    {!archived && items.some(a => !a.snapshot.archived_at && a.snapshot.currency_code !== 'EUR') &&
-      <p className="text-sm">Нет курса для пересчёта. Оценка в EUR неполная.</p>}
     {!archived && <button className={primary + ' flex items-center justify-center gap-2'} onClick={add}>
       <Plus size={18} aria-hidden="true" />Добавить счёт
     </button>}
   </>
 }
 
-function Details({ account, edit, archive, busy }: {
-  account: Account; edit:()=>void; archive:()=>void; busy:boolean
+function Details({ account, data, edit, archive, busy }: {
+  account: Valued; data:Overview; edit:()=>void; archive:()=>void; busy:boolean
 }) {
   const [confirm,setConfirm] = useState(false)
   const { snapshot:s,opening } = account
@@ -77,7 +82,11 @@ function Details({ account, edit, archive, busy }: {
       <div>
         <p>{s.institution && s.institution + ' · '}{kinds[s.type]} · {s.currency_code}</p>
         <p className="amount mt-2"><Balance item={account} /></p>
-        {s.currency_code !== 'EUR' && <p className="text-sm">Нет курса для пересчёта в EUR</p>}
+        {s.currency_code !== 'EUR' && <div className="text-sm">
+          {account.eur !== null && <p>Сейчас ≈ {money(account.eur,'EUR')}</p>}
+          {data.rates[s.currency_code].quote ? <p>1 {s.currency_code} = {quotation(data.rates[s.currency_code].quote!)}
+            {data.rates[s.currency_code].stale && ' · Курс устарел'}</p> : 'Нет курса для пересчёта в EUR'}
+        </div>}
       </div>
       {s.description && <p>{s.description}</p>}
       <div className="border-t border-border pt-3">
@@ -85,6 +94,9 @@ function Details({ account, edit, archive, busy }: {
         {opening ? <>
           <p>{displayDate(opening.date)} · {opening.amount.startsWith('-') ? 'Списание' : 'Зачисление'}</p>
           <p>{money(opening.amount,s.currency_code)}</p>
+          {s.currency_code !== 'EUR' && <p className="text-sm">{opening.eur === null ?
+            'Историческая оценка отсутствует' : 'Зафиксировано · '+money(opening.eur,'EUR')}
+            {account.historical && <><br />1 {s.currency_code} = {quotation(account.historical)}</>}</p>}
         </> : <p>Начальной операции нет</p>}
       </div>
     </Card>
@@ -110,7 +122,9 @@ export default function AccountsPage() {
   const { actions } = useAuth()
   const scope = actions.sessionScope()
   const [retry,setRetry] = useState(() => pending.get(scope))
-  const [items,setItems] = useState<Account[]>()
+  const [data,setData] = useState<Overview>()
+  const items = data?.accounts
+  const [rates,setRates] = useState(() => pendingFx.has(scope))
   const [id,setId] = useState('')
   const [archived,setArchived] = useState(false)
   const [form,setForm] = useState(false)
@@ -126,21 +140,35 @@ export default function AccountsPage() {
     let cancelled = false
     async function load() {
       try {
-        const rows = await readAccounts(id)
+        const rows = await overview(id)
         if (cancelled) return
         if (rows === 'expired') return void expire()
-        if (id && rows[0]?.id !== id) throw new Error('missing')
-        setItems(rows)
+        if (id && rows.accounts[0]?.id !== id) throw new Error('missing')
+        setData(rows)
+        setError(previous => previous === loadError ? '' : previous)
       } catch {
-        if (!cancelled) setError('Не удалось загрузить счета. Проверьте подключение.')
+        if (!cancelled) setError(loadError)
       }
     }
     void load()
     return () => { cancelled = true; active.current = false }
   }, [id,reload])
 
+  useEffect(() => {
+    if (form || busy || retry) return
+    const refresh = () => {
+      if (document.visibilityState === 'visible') setReload(n => n+1)
+    }
+    const timer = setInterval(refresh, 5*60*1000)
+    document.addEventListener('visibilitychange',refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange',refresh)
+    }
+  },[form,busy,retry])
+
   function open(next = '') {
-    setItems(undefined)
+    setData(undefined)
     setForm(false)
     setError('')
     setId(next)
@@ -179,8 +207,8 @@ export default function AccountsPage() {
       <ArrowLeft size={18} aria-hidden="true" />{form ? 'Отмена' : 'К списку'}
     </button>}
     <h1 className="text-heading font-semibold">{form ? (account ? 'Редактировать счёт' : 'Новый счёт') :
-      id ? account?.snapshot.name : 'Счета'}</h1>
-    {!form && !id && <div className="grid grid-cols-2 rounded-xl border border-border bg-card p-1">
+      id ? account?.snapshot.name : rates ? 'Курсы валют' : 'Счета'}</h1>
+    {!form && !id && !rates && <div className="grid grid-cols-2 rounded-xl border border-border bg-card p-1">
       {['Активные','Архив'].map((label,i) => <button key={label} aria-pressed={archived === !!i}
         className="min-h-target rounded-lg font-medium aria-pressed:bg-primary aria-pressed:text-primary-foreground"
         onClick={() => setArchived(!!i)}>{label}</button>)}
@@ -189,10 +217,15 @@ export default function AccountsPage() {
       <p role="alert" className="text-destructive">{error}</p>
       <button className={outline} onClick={() => open(id)}>{items ? 'Обновить данные' : 'Повторить загрузку'}</button>
     </>}
-    {!items ? !error && <p role="status">Загружаем счета…</p> :
+    {!data || !items ? !error && <p role="status">Загружаем счета…</p> :
+      rates ? <RatesPanel data={data} reload={() => setReload(n => n+1)} back={() => { setRates(false); open() }} /> :
       form ? <Card><AccountForm account={account} busy={busy} onSave={save} /></Card> :
-      account ? <Details account={account} busy={busy} edit={() => setForm(true)}
+      account ? <Details account={account} data={data} busy={busy} edit={() => setForm(true)}
         archive={() => save({ action:'archive_account',payload:{ id,expected:account.snapshot } })} /> :
-      <AccountList items={items} archived={archived} open={open} add={() => setForm(true)} />}
+      <>
+        {!archived && <Summary data={data} show={() => setRates(true)} />}
+        <AccountList items={items} archived={archived} open={open} add={() => setForm(true)} />
+      </>}
+    {data && !form && <Attribution />}
   </section>
 }

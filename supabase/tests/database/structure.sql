@@ -21,7 +21,7 @@ begin
                 and (not convalidated or (contype='f' and confdeltype not in ('a','r'))))
      or (select count(*) from pg_policies where schemaname='public') <> 14
      or exists (select from pg_class where relnamespace='public'::regnamespace and relkind in ('v','m','S','f','p'))
-     or (select count(*) from pg_proc where pronamespace='public'::regnamespace) <> 4
+     or (select count(*) from pg_proc where pronamespace='public'::regnamespace) <> 10
   then raise exception 'PF_TEST_structure'; end if;
 
   if exists (
@@ -43,8 +43,11 @@ begin
     or exists (select from public.currencies where decimal_places<>2 or not is_active)
   then raise exception 'PF_TEST_currencies'; end if;
 
-  if (select count(*) from pg_proc where pronamespace='pf_internal'::regnamespace) <> 12
-    or (select count(*) from pg_class where relnamespace='pf_internal'::regnamespace) <> 1
+  if (select count(*) from pg_proc where pronamespace='pf_internal'::regnamespace
+      and oid is distinct from to_regprocedure('pf_internal.enqueue_fx()')) <> 23
+    or (select count(*) from pg_class where relnamespace='pf_internal'::regnamespace) <> 4
+    or not exists(select from pg_class where oid='pf_internal.fx_runs'::regclass and relrowsecurity)
+    or exists(select from pg_policies where schemaname='pf_internal')
     or not exists (select from pg_class where oid='pf_internal.current_session'::regclass
       and relkind='v' and relnatts=1 and reloptions @> array['security_barrier=true'])
     or not exists (select from pg_proc where oid='pf_internal.is_active_owner()'::regprocedure
@@ -62,13 +65,13 @@ begin
     then raise exception 'PF_TEST_schema_%',client; end if;
     if exists (
       select from pg_proc where pronamespace='pf_internal'::regnamespace and
-        (prosecdef <> (oid='pf_internal.write_account(text,uuid,jsonb)'::regprocedure)
+        (prosecdef <> (proname in ('write_account','write_fx','account_overview','pending_fx','claim_fx_run','finish_fx_run'))
          or has_function_privilege(client,oid,'EXECUTE WITH GRANT OPTION')
          or has_function_privilege(client,oid,'EXECUTE') <>
-           (client='authenticated' and oid in ('pf_internal.is_active_owner()'::regprocedure,
-             'pf_internal.write_account(text,uuid,jsonb)'::regprocedure)))
+           ((client='authenticated' and proname in ('is_active_owner','write_account','write_fx','account_overview','pending_fx'))
+             or (client='service_role' and proname in ('claim_fx_run','finish_fx_run'))))
     ) then raise exception 'PF_TEST_functions_%',client; end if;
-    foreach obj in array array['auth.users','auth.sessions','pf_internal.current_session'] loop
+    foreach obj in array array['auth.users','auth.sessions','pf_internal.fx_runs','pf_internal.current_session'] loop
       allowed := client='authenticated' and obj='pf_internal.current_session';
       if has_any_column_privilege(client,obj,'SELECT') <> allowed
         or has_any_column_privilege(client,obj,'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
@@ -121,16 +124,25 @@ begin
       or has_schema_privilege(r.oid,'public','CREATE') <> (admin or r.rolname='pg_database_owner')
       or exists (select from pg_proc where pronamespace='pf_internal'::regnamespace
         and has_function_privilege(r.oid,oid,'EXECUTE') <>
-          (admin or (r.rolname='authenticated' and proname in ('is_active_owner','write_account'))))
+          (admin or (r.rolname='authenticated' and proname in ('is_active_owner','write_account','account_overview','pending_fx','write_fx'))
+            or (r.rolname='service_role' and proname in ('claim_fx_run','finish_fx_run'))))
       or exists (select from pg_proc where oid in (
         'public.read_accounts(uuid)'::regprocedure,'public.create_account(uuid,jsonb)'::regprocedure,
         'public.update_account(uuid,jsonb)'::regprocedure,'public.archive_account(uuid,jsonb)'::regprocedure,
-        'pf_internal.write_account(text,uuid,jsonb)'::regprocedure)
+        'pf_internal.write_account(text,uuid,jsonb)'::regprocedure,
+        'public.read_account_overview(uuid)'::regprocedure,'public.read_pending_fx()'::regprocedure,
+        'public.add_manual_rate(uuid,jsonb)'::regprocedure,'public.complete_missing_fx(uuid,jsonb)'::regprocedure,
+        'pf_internal.account_overview(uuid)'::regprocedure,'pf_internal.pending_fx()'::regprocedure,
+        'pf_internal.write_fx(text,uuid,jsonb)'::regprocedure,
+        'public.claim_fx_run(uuid)'::regprocedure,'public.finish_fx_run(uuid,text,text)'::regprocedure,
+        'pf_internal.claim_fx_run(uuid)'::regprocedure,'pf_internal.finish_fx_run(uuid,text,text)'::regprocedure)
         and (proowner <> 'postgres'::regrole or proconfig is distinct from array['search_path=""']
           or prosecdef <> (pronamespace='pf_internal'::regnamespace)
-          or prorettype <> 'jsonb'::regtype
+          or prorettype <> case proname when 'claim_fx_run' then 'boolean'::regtype
+            when 'finish_fx_run' then 'text'::regtype else 'jsonb'::regtype end
           or exists(select from aclexplode(proacl) where grantee=0)
-          or has_function_privilege(r.oid,oid,'EXECUTE') <> (admin or r.rolname='authenticated')
+          or has_function_privilege(r.oid,oid,'EXECUTE') <> (admin or r.rolname=case
+            when proname in ('claim_fx_run','finish_fx_run') then 'service_role' else 'authenticated' end)
           or (not admin and has_function_privilege(r.oid,oid,'EXECUTE WITH GRANT OPTION'))))
     then raise exception 'PF_TEST_role_surface_%',r.rolname; end if;
     for t in select oid,relname from pg_class where relnamespace='public'::regnamespace and relkind='r' loop
