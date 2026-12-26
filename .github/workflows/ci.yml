@@ -39,6 +39,9 @@ jobs:
           listeners=$(ss -H -ltn '( sport = :5176 or sport = :4176 )')
           test -z "$listeners"
           echo "Vite listeners remaining: 0"
+          remaining=$(ps -eo comm=,args= | awk '$1 == "node" && /\/vite(\/bin\/vite\.js)?[[:space:]]/ && /--mode e2e/ {n++} END {print n+0}')
+          echo "Vite e2e processes remaining: $remaining"
+          test "$remaining" -eq 0
 
   database:
     runs-on: ubuntu-24.04

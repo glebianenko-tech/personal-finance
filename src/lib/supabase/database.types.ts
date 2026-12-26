@@ -505,6 +505,9 @@ isOneToOne: false
 "create_category":
 { Args: { "payload": Json,"request_key": string }; Returns: Json
                            },
+"create_transaction":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
 "finish_fx_run":
 { Args: { "body": string,"failure": string,"run_id": string }; Returns: string
                            },
@@ -519,6 +522,9 @@ isOneToOne: false
                            },
 "read_pending_fx":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"resolve_transaction":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
                            },
 "restore_category":
 { Args: { "payload": Json,"request_key": string }; Returns: Json

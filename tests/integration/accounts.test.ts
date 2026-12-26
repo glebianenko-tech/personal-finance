@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { readConfig } from '@/lib/supabase/config'
 
 const env = loadEnv('development',process.cwd(),'VITE_')
-it.each(['create_category','update_category','archive_category','restore_category','initialize_categories',
+it.each(['create_transaction','resolve_transaction','create_category','update_category','archive_category','restore_category','initialize_categories',
   'read_accounts','create_account','update_account','archive_account','read_account_overview','read_pending_fx',
   'add_manual_rate','complete_missing_fx','claim_fx_run','finish_fx_run'])(
   'denies anonymous RPC %s', async name => {

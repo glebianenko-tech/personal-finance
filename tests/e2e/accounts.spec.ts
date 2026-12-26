@@ -59,6 +59,131 @@ test.beforeEach(async ({ context }) => {
   await context.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData([item]) }))
 })
 
+test('manual entry: fields, dates, category paths, exact retry and remembered selection',async ({page}) => {
+  await page.setViewportSize({ width:320,height:800 })
+  const root = { id:randomUUID(),type:'expense',parent_id:null,name:'Питание',archived_at:null,version:1 }
+  const income = { ...root,id:randomUUID(),type:'income',name:'Работа' }
+  const rows = [root,income,{ ...root,id:randomUUID(),parent_id:root.id,name:'Кафе' },
+    { ...root,id:randomUUID(),name:'Другое',archived_at:'2026-01-01' }]
+  await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+  await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:rows }))
+  const calls:string[] = []
+  await page.route('**/rpc/create_transaction*',route => {
+    calls.push(route.request().postData()!)
+    if (calls.length===1) return route.abort()
+    return route.fulfill({ json:{ ...route.request().postDataJSON().payload,
+      id:randomUUID(),manual_transaction:'saved',eur:null } })
+  })
+  await login(page)
+  const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+  await click('Внести')
+  await click('Сохранить')
+  await expect(page.getByRole('alert')).toHaveCount(3)
+  const account = page.locator('#entry-account')
+  const category = page.locator('#entry-category')
+  await account.selectOption(item.id)
+  await expect(category.locator('option')).toHaveText(['Выберите категорию','Питание','Питание / Кафе'])
+  await category.selectOption(root.id)
+  await click('Доход')
+  await expect(category).toHaveValue('')
+  await category.selectOption(income.id)
+  await page.locator('#entry-date').fill('31022026')
+  await page.locator('#entry-amount').fill('0,001')
+  await page.locator('#entry-description').fill('я'.repeat(501))
+  await click('Сохранить')
+  await expect(page.getByRole('alert')).toHaveCount(3)
+  expect(calls).toHaveLength(0)
+  await page.locator('#entry-description').fill('Тест')
+  await page.locator('#entry-date').fill('01012100')
+  await page.locator('#entry-amount').fill('15,09')
+  await expect(page.getByText('До этой даты операция не повлияет на остаток.')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await click('Сохранить')
+  await click('Повторить сохранение')
+  await expect(page.getByText('Операция сохранена')).toBeVisible()
+  await expect(page.getByText(/Нет курса на дату операции/)).toBeVisible()
+  expect(calls).toHaveLength(2)
+  expect(calls[0]).toBe(calls[1])
+  expect(JSON.parse(calls[0]!).payload).toMatchObject({ account:item.id,type:'income',currency:'USD',
+    date:'2100-01-01',amount:'15.09',description:'Тест',category:income.id,version:1 })
+  await expect(category).toHaveValue('')
+  await expect(page.locator('#entry-amount')).toHaveValue('')
+  await click('Ещё')
+  await click('Внести')
+  await expect(account).toHaveValue(item.id)
+  await expect(page.getByRole('button',{ name:'Доход',exact:true })).toHaveAttribute('aria-pressed','true')
+})
+
+for (const outcome of ['saved','not_saved','unknown'] as const) {
+  test('AR-015-01: rejected retry and late original — '+outcome,async ({page}) => {
+    const category = { id:randomUUID(),type:'expense',parent_id:null,name:'Питание',archived_at:null,version:1 }
+    await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+    await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:[category] }))
+    const writes:string[] = []
+    const checks:string[] = []
+    const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+    const keyInTab = () => page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))
+    // Model the unique request row. A late original can only win before resolution.
+    const ledger = new Map<string,'saved'|'not_saved'>()
+    function deliver(key:string) {
+      if (!ledger.has(key)) ledger.set(key,'saved')
+      return ledger.get(key)
+    }
+    const receipt = { manual_transaction:'saved',id:randomUUID(),account:item.id,currency:'USD',
+      type:'expense',date:'2026-01-02',amount:'7.25',eur:null }
+    await page.route('**/rpc/create_transaction*',route => {
+      writes.push(route.request().postData()!)
+      if (writes.length===1) return route.abort()
+      if (writes.length===2) return route.fulfill({ status:400,json:{ code:'P0001',message:'before_opening' } })
+      deliver(route.request().postDataJSON().request_key)
+      return route.fulfill({ json:receipt })
+    })
+    await page.route('**/rpc/resolve_transaction*',async route => {
+      const { request_key:key,payload } = route.request().postDataJSON()
+      checks.push(key)
+      expect(payload).toEqual({ owner:'alice' })
+      expect(await keyInTab()).toBe(key)
+      if (outcome==='unknown' && checks.length===1) {
+        return route.fulfill({ status:400,json:{ code:'P0001',message:'not_saved' } })
+      }
+      if (outcome==='saved') deliver(JSON.parse(writes[0]!).request_key)
+      if (!ledger.has(key)) ledger.set(key,'not_saved')
+      return route.fulfill({ json:ledger.get(key)==='saved' ? receipt : { manual_transaction:'not_saved' } })
+    })
+    await login(page)
+    await click('Внести')
+    await page.locator('#entry-account').selectOption(item.id)
+    await page.locator('#entry-category').selectOption(category.id)
+    await page.locator('#entry-date').fill('02012026')
+    await page.locator('#entry-amount').fill('7,25')
+    await click('Сохранить')
+    await click('Повторить сохранение')
+    const key = JSON.parse(writes[0]!).request_key
+    if (outcome==='unknown') {
+      await expect(page.getByText('Проверить результат')).toBeVisible()
+      expect(await keyInTab()).toBe(key)
+      await expect(page.locator('#entry-amount')).toHaveCount(0)
+      await click('Проверить результат')
+    }
+    await expect(page.getByRole('button',{ name:'Сохранить',exact:true })).toBeVisible()
+    expect(writes).toEqual([writes[0],writes[0]])
+    expect(checks).toEqual(outcome==='unknown' ? [key,key] : [key])
+    expect(await keyInTab()).toBeNull()
+    if (outcome==='saved') {
+      await expect(page.getByText('Расход · 7,25 USD · 02.01.2026')).toBeVisible()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    } else {
+      await expect(page.getByRole('alert')).toContainText(outcome==='unknown' ? 'не сохранена' : 'раньше начального')
+      expect(deliver(key)).toBe('not_saved')
+      await page.locator('#entry-date').fill('03012026')
+      await click('Сохранить')
+      await expect(page.getByText('Операция сохранена')).toBeVisible()
+      expect(JSON.parse(writes[2]!).request_key).not.toBe(key)
+    }
+    expect([...ledger.values()].filter(state => state==='saved')).toHaveLength(1)
+  })
+}
+
 test('categories: keyboard, parent filters, form validation, stale edit and reload',async ({page}) => {
   await page.setViewportSize({ width:320,height:800 })
   const root = { id:randomUUID(),type:'expense',parent_id:null,name:'Питание',archived_at:null,version:1 }

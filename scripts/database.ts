@@ -107,6 +107,7 @@ function verify() {
   sql('begin;\n' + testFile('fixtures') + '\ngrant execute on function pg_temp.k(integer) to authenticated;\n' +
     testFile('fx') + '\nrollback;')
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('categories') + '\nrollback;')
+  sql('begin;\n' + testFile('fixtures') + '\n' + testFile('manual') + '\nrollback;')
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
       show transaction_isolation;
@@ -129,7 +130,7 @@ function resetTestOnly() {
 }
 
 function upgradeFx(target: string, deferred: string[]) {
-  if (project !== test || command !== 'fx' || deferred.length !== 3) throw new Error('PF_TEST_upgrade_target')
+  if (project !== test || command !== 'fx' || deferred.length !== 4) throw new Error('PF_TEST_upgrade_target')
   assertTarget()
   assertEmpty()
   sql(testFile('fixtures'))
@@ -149,6 +150,10 @@ function upgradeFx(target: string, deferred: string[]) {
   if (before !== snapshot() || categories() !== original || sql('select bool_and(version=1) from categories') !== 't')
     throw new Error('PF_TEST_upgrade_categories')
   console.log('Обновление 013 → 014 сохранило операции и категории.')
+  const manual = deferred[3]!
+  writeFileSync(join(target,'migrations',manual),readFileSync(join('supabase/migrations',manual)))
+  cli('migration','up')
+  if (before !== snapshot() || categories() !== original) throw new Error('PF_TEST_upgrade_manual')
   resetTestOnly()
 }
 
@@ -186,7 +191,7 @@ async function isolated() {
     }
   }
   writeFileSync(join(target,'config.jsonc'),command === 'fx' ? setupFx(target,isolatedConfig) : isolatedConfig)
-  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql')) : []
+  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql') || f.endsWith('_manual_transactions.sql')) : []
   for (const f of migrations) {
     if (!deferred.includes(f)) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
   }

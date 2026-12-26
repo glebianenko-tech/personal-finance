@@ -30,7 +30,18 @@ const expense = (id:number) => `insert into transactions(user_id,type,from_accou
   category_id,fx_status,source,operation_date) values(k(1),'expense',k(10),1,1,k(${id}),'complete','manual',current_date)`
 const restoreChild = (id:number) => owner + `select public.restore_category(gen_random_uuid(),
   jsonb_build_object('id',k(${id}),'version',1))`
+const recordExpense = (key:number,account=18,cat=31) => owner + `select public.create_transaction(k(${key}),
+  jsonb_build_object('owner',k(1),'account',k(${account}),'currency','EUR','category',k(${cat}),
+    'version',1,'type','expense','amount','1','date',current_date,'description',null))`
+const resolveExpense = (key:number) => owner + `select public.resolve_transaction(k(${key}),jsonb_build_object('owner',k(1)))`
 const raceCases: Race[] = [
+  ['expense replay',recordExpense(501),recordExpense(501),'ok'],
+  ['recover after expense',recordExpense(502),resolveExpense(502),'ok'],
+  ['late expense after recovery',resolveExpense(503),recordExpense(503),'P0001'],
+  ['archive before manual entry',change(510),recordExpense(504,510),'P0001'],
+  ['manual entry before archive',recordExpense(505,511),change(511),'P0001'],
+  ['archive category before RPC',category(512),recordExpense(506,18,512),'P0001'],
+  ['RPC before archive category',recordExpense(507,18,513),category(513),'ok'],
   ['category cycle RPC',category(301,302),category(302,301),'P0001'],
   ['category deep cycle',category(303,301),category(302,303),'P0001'],
   ['category stale version',category(304,302),category(304,303),'P0001'],
@@ -119,7 +130,11 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     }
     throw new Error('Не подтверждено пересечение транзакций')
   }
-  sql(`insert into categories(id,user_id,name,type)
+  sql(`insert into accounts(id,user_id,name,type,currency_code)
+    select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank','EUR' from generate_series(510,511) i;
+    insert into categories(id,user_id,name,type)
+    select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense' from generate_series(512,513) i;
+    insert into categories(id,user_id,name,type)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense' from generate_series(301,318) i;
     insert into categories(id,user_id,name,type,parent_id,archived_at)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense',
@@ -141,9 +156,11 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     console.log('Concurrent OK: ' + label + ' ' + expected)
   }
   sql(`do $$ begin
+    if (select count(*) from transactions where from_account_id=md5('dev008-test-18')::uuid)<>3
+      then raise exception 'PF_TEST_manual_races'; end if;
     if exists(select from categories c join categories p on p.id=c.parent_id
         where c.archived_at is null and p.archived_at is not null)
-      or (select count(*) from audit_log where entity_type='categories')<>14
+      or (select count(*) from audit_log where entity_type='categories')<>16
       or (select count(*) from categories where name='Child')<>3
       or not exists(select from transactions where category_id=md5('dev008-test-315')::uuid)
     then raise exception 'PF_TEST_category_races'; end if;

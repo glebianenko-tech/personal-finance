@@ -51,7 +51,7 @@ export async function checkReads(auth: Local, token: string, owner?: string, sql
     expect(res.ok && (owner ? Array.isArray(name==='read_pending_fx' ? result : result?.accounts) : result===null),name)
   }
   if (!owner) {
-    for (const name of [...categoryActions,'add_manual_rate','complete_missing_fx']) {
+    for (const name of [...categoryActions,'create_transaction','resolve_transaction','add_manual_rate','complete_missing_fx']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
         body:JSON.stringify(name==='initialize_categories' ? {} : { request_key:crypto.randomUUID(),payload:{} }) })
       expect(res.status===403 && (await res.json()).code==='42501','denied_'+name)
@@ -181,7 +181,7 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   console.log(graphql ? 'GraphQL — профили изолированы.' : 'GraphQL отключён. Проверен отказ без данных.')
   for (const actor of actors) {
     for (const name of actor.role==='service_role' ?
-      [...categoryActions,'read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
+      [...categoryActions,'create_transaction','resolve_transaction','read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
         body:JSON.stringify(name.startsWith('read_') || name==='initialize_categories' ? {} : name.endsWith('_run') ?
           { run_id:crypto.randomUUID(),...(name==='finish_fx_run' ? { body:null,failure:'network' } : {}) } :

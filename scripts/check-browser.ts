@@ -156,6 +156,38 @@ export async function browserCheck(key: string, login: string, password: string)
     await unlock(page)
     await page.getByText('Locked fixture',{ exact:true }).waitFor()
     console.log('Вход, PIN, автоматическое обновление и перезагрузка с реальным Auth проверены.')
+    await click('Внести')
+    await page.locator('#entry-account').selectOption({ index:1 })
+    await page.locator('#entry-category').selectOption({ label:'Питание' })
+    await page.locator('#entry-amount').fill('0,05')
+    await page.locator('#entry-description').fill('Manual fixture')
+    let manualKey = ''
+    let recovered = false
+    await page.route('**/rpc/create_transaction*',async route => {
+      if (manualKey) return route.abort()
+      manualKey = route.request().postDataJSON().request_key
+      const result = await route.fetch()
+      if (!result.ok()) return route.fulfill({ response:result })
+      return route.abort()
+    })
+    await page.route('**/rpc/resolve_transaction*',route => {
+      const body = route.request().postDataJSON()
+      recovered = !!manualKey && body.request_key===manualKey && Object.keys(body.payload).join()==='owner'
+      return route.continue()
+    })
+    await click('Сохранить')
+    await page.getByText('Повторить сохранение').waitFor()
+    if (!await page.evaluate(key => Object.values(sessionStorage).includes(key) &&
+      !JSON.stringify([localStorage,sessionStorage]).includes('Manual fixture'),manualKey)) throw new Error()
+    await page.reload()
+    await page.locator('#pin').waitFor()
+    if (recovered) throw new Error()
+    await unlock(page)
+    await page.getByText('Операция сохранена').waitFor()
+    await page.getByText('Остаток · Locked fixture · −1 234,61 USD').waitFor()
+    if (!recovered) throw new Error()
+    await click('Счета')
+    console.log('Расход, потеря ответа, перезагрузка, PIN и восстановление по ключу проверены.')
     // Transfer the browser storage in memory only. Never write session files or traces.
     const storageState = await page.context().storageState({ indexedDB: true })
     await browser.close()

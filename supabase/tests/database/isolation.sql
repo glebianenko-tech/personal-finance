@@ -19,6 +19,12 @@ begin
   exception when sqlstate '25000' then
     if current_setting('transaction_isolation') = 'read committed' then raise; end if;
   end;
+  begin
+    perform public.resolve_transaction(gen_random_uuid(),jsonb_build_object('owner',owner_id));
+    if current_setting('transaction_isolation') <> 'read committed' then raise exception 'PF_TEST_manual_isolation'; end if;
+  exception when sqlstate '25000' then
+    if current_setting('transaction_isolation') = 'read committed' then raise; end if;
+  end;
   insert into public.accounts(id,user_id,name,type,currency_code)
     values (account_key,owner_id,'Test','bank','EUR');
 

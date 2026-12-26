@@ -7,18 +7,25 @@ import { Wallet } from 'lucide-react'
 
 const AccountsPage = lazy(() => import('@/features/accounts/AccountsPage'))
 
+const TransactionPage = lazy(() => import('@/features/transactions/TransactionPage'))
 const CategoriesPage = lazy(() => import('@/features/categories/CategoriesPage'))
 
 function Workspace() {
-  const [page,setPage] = useState<'accounts'|'more'|'categories'>('accounts')
+  const { actions } = useAuth()
+  const [page,setPage] = useState<'accounts'|'entry'|'more'|'categories'>(() => {
+    try { if (sessionStorage.getItem('pf.pending.'+actions.ownerId())) return 'entry' }
+    catch { /* The form will refuse to send if the key cannot be saved. */ }
+    return 'accounts'
+  })
   const tab = 'min-h-target border-b-2 border-transparent font-medium aria-pressed:border-primary aria-pressed:text-primary'
   return <div className="grid min-w-0 content-start gap-5">
-    <nav aria-label="Разделы" className="grid grid-cols-2 border-b border-border">
+    <nav aria-label="Разделы" className="grid grid-cols-3 border-b border-border">
       <button className={tab} aria-pressed={page==='accounts'} onClick={() => setPage('accounts')}>Счета</button>
-      <button className={tab} aria-pressed={page!=='accounts'} onClick={() => setPage('more')}>Ещё</button>
+      <button className={tab} aria-pressed={page==='entry'} onClick={() => setPage('entry')}>Внести</button>
+      <button className={tab} aria-pressed={page==='categories' || page==='more'} onClick={() => setPage('more')}>Ещё</button>
     </nav>
     <Suspense fallback={<p role="status">Загрузка…</p>}>
-      {page==='accounts' ? <AccountsPage /> : page==='categories' ? <CategoriesPage /> :
+      {page==='accounts' ? <AccountsPage /> : page==='entry' ? <TransactionPage /> : page==='categories' ? <CategoriesPage /> :
         <button className={primary} onClick={() => setPage('categories')}>Категории</button>}
     </Suspense>
   </div>

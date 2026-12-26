@@ -293,5 +293,5 @@ export function sessionController(render: (value: State) => void) {
     window.removeEventListener('pageshow', resume)
     document.removeEventListener('visibilitychange', visible)
   }
-  return { start, stop, login, leave, verify, pinAction, sessionScope: () => scope }
+  return { start, stop, login, leave, verify, pinAction, sessionScope: () => scope, ownerId: () => id.split('/')[0]! }
 }
