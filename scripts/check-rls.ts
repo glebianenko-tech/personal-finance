@@ -6,6 +6,7 @@ import type { Database } from '../src/lib/supabase/database.types.ts'
 type Local = ReturnType<typeof localAuth>
 type Sql = (input: string) => string
 type Actor = { role: 'anon'|'service_role' } | { role: 'owner'|'other', token: string }
+const categoryActions = ['create_category','update_category','archive_category','restore_category','initialize_categories']
 const system = new Set(['ai_usage','operation_requests','audit_log','backup_history'])
 const shared = new Set(['currencies','exchange_rates'])
 const tables = [
@@ -50,9 +51,9 @@ export async function checkReads(auth: Local, token: string, owner?: string, sql
     expect(res.ok && (owner ? Array.isArray(name==='read_pending_fx' ? result : result?.accounts) : result===null),name)
   }
   if (!owner) {
-    for (const name of ['add_manual_rate','complete_missing_fx']) {
+    for (const name of [...categoryActions,'add_manual_rate','complete_missing_fx']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
-        body:JSON.stringify({ request_key:crypto.randomUUID(),payload:{} }) })
+        body:JSON.stringify(name==='initialize_categories' ? {} : { request_key:crypto.randomUUID(),payload:{} }) })
       expect(res.status===403 && (await res.json()).code==='42501','denied_'+name)
     }
     const write = await request(auth,actor,'rpc/create_account',{
@@ -126,6 +127,12 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   const owner = { role: 'owner', token: session.access_token } as const
   const other = { role: 'other', token: foreign.access_token } as const
   const actors: Actor[] = [owner, other, { role: 'anon' }, { role: 'service_role' }]
+  const seed = () => request(auth,owner,'rpc/initialize_categories',{
+    method:'POST',headers:{ 'Content-Type':'application/json' },body:'{}',
+  })
+  const results = await Promise.all([seed(),seed()])
+  expect(results.every(r => r.ok) && sql("select count(*) from categories") === '5' &&
+    sql("select count(*) from audit_log where entity_type='categories'") === '5','category_seed')
   const script = readFileSync('supabase/tests/database/rls.sql','utf8')
   sql(`begin; set local pf.owner_id='${a}'; set local pf.other_id='${b}';\n${script}\ncommit;`)
   const snapshot = () => sql(tables.map(t =>
@@ -174,9 +181,9 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   console.log(graphql ? 'GraphQL — профили изолированы.' : 'GraphQL отключён. Проверен отказ без данных.')
   for (const actor of actors) {
     for (const name of actor.role==='service_role' ?
-      ['read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
+      [...categoryActions,'read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
-        body:JSON.stringify(name.startsWith('read_') ? {} : name.endsWith('_run') ?
+        body:JSON.stringify(name.startsWith('read_') || name==='initialize_categories' ? {} : name.endsWith('_run') ?
           { run_id:crypto.randomUUID(),...(name==='finish_fx_run' ? { body:null,failure:'network' } : {}) } :
           { request_key:crypto.randomUUID(),payload:{} }) })
       expect([401,403,404].includes(res.status) && ['42501','PGRST202'].includes((await res.json()).code),'permissions_'+name)
@@ -218,6 +225,25 @@ async function checkAccounts(auth: Local, sql: Sql, actor: Actor, foreign: strin
       'account_' + action + '_' + res.status)
     return body
   }
+  const foreignCategory = sql(`select id from categories where user_id='${foreign}' limit 1`)
+  const args = (payload:object) => ({ request_key:crypto.randomUUID(),payload })
+  const root = { name:'Local',type:'income',parent_id:null }
+  await call('create_category',args({ ...root,user_id:foreign }),'invalid_request')
+  await call('create_category',args({ ...root,name:'  ' }),'invalid_name')
+  await call('create_category',args({ ...root,name:'a'.repeat(101) }),'invalid_name')
+  await call('create_category',args({ ...root,parent_id:foreignCategory,type:'expense' }),'invalid_parent')
+  await call('archive_category',args({ id:foreignCategory,version:1 }),'unavailable')
+  const created = await call('create_category',args(root))
+  const edited = await call('update_category',args({ ...created,name:'Edited',parent_id:null }))
+  await call('archive_category',args(created),'stale_category')
+  const archivedCategory = await call('archive_category',args(edited))
+  const restored = await call('restore_category',args(archivedCategory))
+  const preset = sql("select id from categories where name='Кафе'")
+  await call('update_category',args({ id:preset,version:1,name:'Renamed',parent_id:null }))
+  await call('initialize_categories',{})
+  expect(restored.id===created.id && restored.version===4 &&
+    sql("select count(*) from categories where name='Кафе'") === '0' &&
+    sql("select count(*) from categories where name='Renamed' and version=2") === '1','category_restore')
   const id = sql(`select id from accounts where user_id='${foreign}' and type='cash' limit 1`)
   expect((await call('read_accounts',{ account_id:id })).length === 0,'foreign_read')
   await call('archive_account',{ request_key:crypto.randomUUID(),payload:{ id } },'unavailable')

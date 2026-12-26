@@ -22,7 +22,29 @@ const rate = owner + `select public.add_manual_rate(gen_random_uuid(),
 const fill = owner + `select public.complete_missing_fx(gen_random_uuid(),jsonb_build_object('items',jsonb_build_array(
   jsonb_build_object('id',k(68),'side','to','version',1,'rate',
     (select id from exchange_rates where currency_code='RUB' and source='manual')))))`
+const category = (id:number,parent?:number) => owner + `select public.${parent ? 'update' : 'archive'}_category(
+  gen_random_uuid(),jsonb_build_object('id',k(${id}),'version',1${parent ? ", 'name','Test','parent_id',k("+parent+")" : ''}))`
+const addChild = (id:number,key:number) => owner + `select public.create_category(k(${key}),
+  jsonb_build_object('type','expense','name','Child','parent_id',k(${id})))`
+const expense = (id:number) => `insert into transactions(user_id,type,from_account_id,from_amount,from_amount_eur,
+  category_id,fx_status,source,operation_date) values(k(1),'expense',k(10),1,1,k(${id}),'complete','manual',current_date)`
+const restoreChild = (id:number) => owner + `select public.restore_category(gen_random_uuid(),
+  jsonb_build_object('id',k(${id}),'version',1))`
 const raceCases: Race[] = [
+  ['category cycle RPC',category(301,302),category(302,301),'P0001'],
+  ['category deep cycle',category(303,301),category(302,303),'P0001'],
+  ['category stale version',category(304,302),category(304,303),'P0001'],
+  ['category stale archive',category(305,302),category(305),'P0001'],
+  ['archive before create',category(306),addChild(306,401),'P0001'],
+  ['create before archive',addChild(307,402),category(307),'P0001'],
+  ['move before archive',category(308,309),category(309),'P0001'],
+  ['archive before move',category(310),category(311,310),'P0001'],
+  ['restore before archive',restoreChild(320),category(312),'P0001'],
+  ['archive before restore',category(313),restoreChild(321),'P0001'],
+  ['archive before expense',category(314),expense(314),'23514'],
+  ['expense before archive',expense(315),category(315),'ok'],
+  ['category replay',addChild(316,403),addChild(316,403),'ok'],
+  ['category payload conflict',addChild(317,404),addChild(318,404),'P0001'],
   ['daily FX reservation', "insert into pf_internal.fx_runs(id) values(k(150))",
     "insert into pf_internal.fx_runs(id) values(k(151))",'23505'],
   ['single FX claim', "select public.claim_fx_run(k(150))",
@@ -97,6 +119,11 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     }
     throw new Error('Не подтверждено пересечение транзакций')
   }
+  sql(`insert into categories(id,user_id,name,type)
+    select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense' from generate_series(301,318) i;
+    insert into categories(id,user_id,name,type,parent_id,archived_at)
+    select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense',
+      md5('dev008-test-'||(i-8))::uuid,now() from generate_series(320,321) i;`)
   for (const [label, first, second, expected, waits = true] of raceCases) {
     const a = session(db,'dev008_a',first)
     let b
@@ -114,6 +141,12 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     console.log('Concurrent OK: ' + label + ' ' + expected)
   }
   sql(`do $$ begin
+    if exists(select from categories c join categories p on p.id=c.parent_id
+        where c.archived_at is null and p.archived_at is not null)
+      or (select count(*) from audit_log where entity_type='categories')<>14
+      or (select count(*) from categories where name='Child')<>3
+      or not exists(select from transactions where category_id=md5('dev008-test-315')::uuid)
+    then raise exception 'PF_TEST_category_races'; end if;
     if (select count(*) from audit_log where entity_id=md5('dev008-test-68')::uuid and action='update')<>1
       or (select count(*) from exchange_rates where source='manual' and currency_code='RUB')<>1
       then raise exception 'PF_TEST_fx_races'; end if;

@@ -59,6 +59,44 @@ test.beforeEach(async ({ context }) => {
   await context.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData([item]) }))
 })
 
+test('categories: keyboard, parent filters, form validation, stale edit and reload',async ({page}) => {
+  await page.setViewportSize({ width:320,height:800 })
+  const root = { id:randomUUID(),type:'expense',parent_id:null,name:'Питание',archived_at:null,version:1 }
+  const child = { ...root,id:randomUUID(),parent_id:root.id,name:'Кафе' }
+  const rows = [root,child,{ ...root,id:randomUUID(),type:'income',name:'Работа' },
+    { ...root,id:randomUUID(),name:'Другое',archived_at:'2026-01-01' }]
+  await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+  await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:rows }))
+  await page.route('**/rpc/update_category*',route => {
+    expect(route.request().postDataJSON().payload).toEqual({ id:root.id,version:1,parent_id:null,name:'Еда' })
+    root.name='Новая версия'
+    root.version++
+    return route.fulfill({ status:400,json:{ code:'P0001',message:'stale_category' } })
+  })
+  await login(page)
+  const button = (name:string) => page.getByRole('button',{ name,exact:true })
+  await button('Ещё').click()
+  await button('Категории').click()
+  await button('Доходы').click()
+  await expect(button('Работа')).toBeVisible()
+  await button('Расходы').click()
+  await button('Подкатегории Питание').press('Enter')
+  await expect(button('Питание / Кафе')).toHaveCount(0)
+  await button('Питание').click()
+  await expect(page.locator('#category-name')).toBeFocused()
+  await expect(page.locator('option')).toHaveCount(1)
+  await expect(page.getByText(/Чтобы архивировать/)).toBeVisible()
+  await page.locator('#category-name').fill(' ')
+  await button('Сохранить').click()
+  await expect(page.getByRole('alert')).toContainText('100 символов')
+  await page.locator('#category-name').fill('Еда')
+  await button('Сохранить').click()
+  await expect(page.getByRole('alert')).toContainText('уже изменилась')
+  await button('Обновить список').click()
+  await expect(button('Новая версия / Кафе')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
 async function login(page:Page, pin?:string) {
   await page.goto('/')
   await page.locator('#login').fill('fixture009')

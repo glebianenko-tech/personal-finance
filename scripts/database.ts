@@ -106,6 +106,7 @@ function verify() {
     ['fixtures','role-probes','constraints','accounts'].map(testFile).join('\n') + '\nrollback;')
   sql('begin;\n' + testFile('fixtures') + '\ngrant execute on function pg_temp.k(integer) to authenticated;\n' +
     testFile('fx') + '\nrollback;')
+  sql('begin;\n' + testFile('fixtures') + '\n' + testFile('categories') + '\nrollback;')
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
       show transaction_isolation;
@@ -128,7 +129,7 @@ function resetTestOnly() {
 }
 
 function upgradeFx(target: string, deferred: string[]) {
-  if (project !== test || command !== 'fx' || deferred.length !== 2) throw new Error('PF_TEST_upgrade_target')
+  if (project !== test || command !== 'fx' || deferred.length !== 3) throw new Error('PF_TEST_upgrade_target')
   assertTarget()
   assertEmpty()
   sql(testFile('fixtures'))
@@ -136,10 +137,18 @@ function upgradeFx(target: string, deferred: string[]) {
     values(md5('dev008-test-1')::uuid,'opening',md5('dev008-test-17')::uuid,42,'2026-01-01','missing','manual')`)
   const snapshot = () => sql(`select md5(jsonb_agg(to_jsonb(t) order by id)::text) from public.transactions t`)
   const before = snapshot()
-  for (const f of deferred) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
+  for (const f of deferred.slice(0,2)) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
   cli('migration','up')
   if (before !== snapshot()) throw new Error('PF_TEST_upgrade_history')
   console.log('Обновление 011 → 013 сохранило операции и не заполнило пропуски без подтверждения.')
+  const categories = () => sql("select md5(jsonb_agg(to_jsonb(c)-'version' order by id)::text) from categories c")
+  const original = categories()
+  const file = deferred[2]!
+  writeFileSync(join(target,'migrations',file),readFileSync(join('supabase/migrations',file)))
+  cli('migration','up')
+  if (before !== snapshot() || categories() !== original || sql('select bool_and(version=1) from categories') !== 't')
+    throw new Error('PF_TEST_upgrade_categories')
+  console.log('Обновление 013 → 014 сохранило операции и категории.')
   resetTestOnly()
 }
 
@@ -177,7 +186,7 @@ async function isolated() {
     }
   }
   writeFileSync(join(target,'config.jsonc'),command === 'fx' ? setupFx(target,isolatedConfig) : isolatedConfig)
-  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_')) : []
+  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql')) : []
   for (const f of migrations) {
     if (!deferred.includes(f)) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
   }

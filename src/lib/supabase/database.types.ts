@@ -98,14 +98,14 @@ isOneToOne: false
                   ]
                 },"categories": {
                   Row: {
-                    "archived_at": string | null,"color": string | null,"icon": string | null,"id": string,"name": string,"parent_id": string | null,"type": string,"user_id": string
+                    "archived_at": string | null,"color": string | null,"icon": string | null,"id": string,"name": string,"parent_id": string | null,"type": string,"user_id": string,"version": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "archived_at"?: string | null,"color"?: string | null,"icon"?: string | null,"id"?: string,"name": string,"parent_id"?: string | null,"type": string,"user_id": string
+                    "archived_at"?: string | null,"color"?: string | null,"icon"?: string | null,"id"?: string,"name": string,"parent_id"?: string | null,"type": string,"user_id": string,"version"?: number
                   }
                   Update: {
-                    "archived_at"?: string | null,"color"?: string | null,"icon"?: string | null,"id"?: string,"name"?: string,"parent_id"?: string | null,"type"?: string,"user_id"?: string
+                    "archived_at"?: string | null,"color"?: string | null,"icon"?: string | null,"id"?: string,"name"?: string,"parent_id"?: string | null,"type"?: string,"user_id"?: string,"version"?: number
                   }
                   Relationships: [
                     {
@@ -490,6 +490,9 @@ isOneToOne: false
 "archive_account":
 { Args: { "payload": Json,"request_key": string }; Returns: Json
                            },
+"archive_category":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
 "claim_fx_run":
 { Args: { "run_id": string }; Returns: boolean
                            },
@@ -499,8 +502,14 @@ isOneToOne: false
 "create_account":
 { Args: { "payload": Json,"request_key": string }; Returns: Json
                            },
+"create_category":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
 "finish_fx_run":
 { Args: { "body": string,"failure": string,"run_id": string }; Returns: string
+                           },
+"initialize_categories":
+{ Args: Record<PropertyKey, never>; Returns: Json
                            },
 "read_account_overview":
 { Args: { "account_id"?: string }; Returns: Json
@@ -511,7 +520,13 @@ isOneToOne: false
 "read_pending_fx":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"restore_category":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
 "update_account":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
+                           },
+"update_category":
 { Args: { "payload": Json,"request_key": string }; Returns: Json
                            }
           }

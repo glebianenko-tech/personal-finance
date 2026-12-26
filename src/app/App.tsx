@@ -2,10 +2,27 @@ import { Card } from '@/components/ui/card'
 import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
 import { LoginPage, primary } from '@/features/auth/LoginPage'
 import { PinManagement, PinPage } from '@/features/auth/PinPage'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Wallet } from 'lucide-react'
 
 const AccountsPage = lazy(() => import('@/features/accounts/AccountsPage'))
+
+const CategoriesPage = lazy(() => import('@/features/categories/CategoriesPage'))
+
+function Workspace() {
+  const [page,setPage] = useState<'accounts'|'more'|'categories'>('accounts')
+  const tab = 'min-h-target border-b-2 border-transparent font-medium aria-pressed:border-primary aria-pressed:text-primary'
+  return <div className="grid min-w-0 content-start gap-5">
+    <nav aria-label="Разделы" className="grid grid-cols-2 border-b border-border">
+      <button className={tab} aria-pressed={page==='accounts'} onClick={() => setPage('accounts')}>Счета</button>
+      <button className={tab} aria-pressed={page!=='accounts'} onClick={() => setPage('more')}>Ещё</button>
+    </nav>
+    <Suspense fallback={<p role="status">Загрузка…</p>}>
+      {page==='accounts' ? <AccountsPage /> : page==='categories' ? <CategoriesPage /> :
+        <button className={primary} onClick={() => setPage('categories')}>Категории</button>}
+    </Suspense>
+  </div>
+}
 
 function AuthGate() {
   const { state, actions } = useAuth()
@@ -48,7 +65,7 @@ function AppContent() {
         <div className="flex items-center gap-2 font-semibold text-primary"><Wallet aria-hidden="true" />Personal Finance</div>
         <button className="min-h-target px-2 font-medium" onClick={() => void actions.leave()}>Выйти</button>
       </header>
-      <Suspense fallback={<p role="status">Открываем счета…</p>}><AccountsPage /></Suspense>
+      <Workspace />
       <footer className="grid gap-3 border-t border-border pt-4 text-sm">
         <p>Вы вошли в приложение</p>
         <PinManagement mode={state.pin} />

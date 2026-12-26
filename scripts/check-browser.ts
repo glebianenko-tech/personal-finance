@@ -91,6 +91,39 @@ export async function browserCheck(key: string, login: string, password: string)
     await page.getByRole('button',{ name:/Archive fixture/ }).click()
     await page.getByText('В архиве · Только просмотр').waitFor()
     console.log('Реальный RPC — потеря ответа после записи, повтор, изменение и архив проверены.')
+    await click('Ещё')
+    await click('Категории')
+    await click('Добавить категорию')
+    await page.locator('#category-name').fill('Browser fixture')
+    await page.getByLabel('Родительская категория').selectOption({ label:'Питание' })
+    let original = ''
+    await page.route('**/rpc/create_category*',async route => {
+      const body = route.request().postData()!
+      if (original) {
+        if (body!==original) return route.abort()
+        return route.continue()
+      }
+      original = body
+      const result = await route.fetch()
+      if (!result.ok()) return route.fulfill({ response:result })
+      return route.abort()
+    })
+    await click('Сохранить')
+    await click('Повторить сохранение')
+    await click('Питание / Browser fixture')
+    await page.getByLabel('Родительская категория').selectOption('')
+    await page.locator('#category-name').fill('Renamed')
+    await click('Сохранить')
+    await click('Renamed')
+    await click('Архивировать')
+    await click('Подтвердить архивирование')
+    await click('Открыть архив')
+    await click('Renamed')
+    await click('Восстановить')
+    await click('К активным')
+    await page.getByRole('button',{ name:'Renamed',exact:true }).waitFor()
+    await click('Счета')
+    console.log('Категории — повтор после потери ответа, перенос, правка, архив и возврат проверены.')
     const times = await page.evaluate(async () => {
       const { derivePin } = await import('/src/features/auth/pin.ts' as string)
       const results: number[] = []
@@ -116,7 +149,7 @@ export async function browserCheck(key: string, login: string, password: string)
       page.reload(),
     ])
     const checkHidden = async (tab:Page) => {
-      if (await tab.getByText(/Locked fixture|Archive fixture|1 234,56|First edit/).count()) throw new Error()
+      if (await tab.getByText(/Locked fixture|Archive fixture|1 234,56|First edit|Updated category|Stale category/).count()) throw new Error()
     }
     await page.locator('#pin').waitFor()
     await checkHidden(page)
@@ -148,6 +181,19 @@ export async function browserCheck(key: string, login: string, password: string)
     await second.getByText('Обновить данные').click()
     await second.getByText('First edit').waitFor()
     console.log('Две вкладки — устаревшие реквизиты отклонены, подтверждённое изменение сохранено.')
+    for (const tab of [first,second]) {
+      await tab.getByRole('button',{ name:'Ещё',exact:true }).click()
+      await tab.getByRole('button',{ name:'Категории',exact:true }).click()
+      await tab.getByRole('button',{ name:'Renamed',exact:true }).click()
+      await tab.locator('#category-name').fill(tab===first ? 'Updated category' : 'Stale category')
+    }
+    await first.getByText('Сохранить',{ exact:true }).click()
+    await first.getByRole('button',{ name:'Updated category' }).waitFor()
+    await second.getByText('Сохранить',{ exact:true }).click()
+    await second.getByText(/Категория уже изменилась/).waitFor()
+    await second.getByText('Обновить список').click()
+    await second.getByRole('button',{ name:'Updated category' }).waitFor()
+    console.log('Две вкладки — конфликт версии категории подтверждён на Local.')
     await context.setOffline(true)
     for (const tab of [first, second]) {
       await tab.getByText('Нет подключения к интернету').waitFor()

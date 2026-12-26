@@ -8,6 +8,17 @@ declare
 begin
   insert into auth.users(id) values (owner_id);
   insert into public.profiles(id,display_name) values (owner_id,'Test');
+  update auth.users set raw_app_meta_data='{"personal_finance_owner":true}',is_anonymous=false where id=owner_id;
+  insert into auth.sessions(id,user_id,created_at,updated_at) values(account_key,owner_id,now(),now());
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',owner_id,'session_id',account_key,
+    'exp',extract(epoch from now())+3600,'role','authenticated','app_metadata',
+    jsonb_build_object('personal_finance_owner',true))::text,true);
+  begin
+    perform public.initialize_categories();
+    if current_setting('transaction_isolation') <> 'read committed' then raise exception 'PF_TEST_category_isolation'; end if;
+  exception when sqlstate '25000' then
+    if current_setting('transaction_isolation') = 'read committed' then raise; end if;
+  end;
   insert into public.accounts(id,user_id,name,type,currency_code)
     values (account_key,owner_id,'Test','bank','EUR');
 
