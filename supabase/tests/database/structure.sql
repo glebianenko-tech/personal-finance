@@ -11,6 +11,7 @@ declare
   wanted text[] := array[
     'accounts_currency','categories_parent','transactions_opening','transactions_history',
     'transactions_from_history','transactions_to_history','transactions_by_category',
+    'transactions_active_fee','transactions_marked_fee','transactions_fee_history',
     'debts_owner_account','schedule_due','payments_schedule','valuations_history',
     'rules_active','usage_month','notifications_queue','audit_history','backup_started'
   ];
@@ -44,7 +45,7 @@ begin
   then raise exception 'PF_TEST_currencies'; end if;
 
   if (select count(*) from pg_proc where pronamespace='pf_internal'::regnamespace
-      and oid is distinct from to_regprocedure('pf_internal.enqueue_fx()')) <> 25
+      and oid is distinct from to_regprocedure('pf_internal.enqueue_fx()')) <> 30
     or (select count(*) from pg_class where relnamespace='pf_internal'::regnamespace) <> 4
     or not exists(select from pg_class where oid='pf_internal.fx_runs'::regclass and relrowsecurity)
     or exists(select from pg_policies where schemaname='pf_internal')
@@ -65,7 +66,7 @@ begin
     then raise exception 'PF_TEST_schema_%',client; end if;
     if exists (
       select from pg_proc where pronamespace='pf_internal'::regnamespace and
-        (prosecdef <> (proname in ('manual_transaction','write_category','write_account','write_fx','account_overview','pending_fx','claim_fx_run','finish_fx_run'))
+        (prosecdef <> (proname in ('check_fee_pair','manual_transaction','write_category','write_account','write_fx','account_overview','pending_fx','claim_fx_run','finish_fx_run'))
          or has_function_privilege(client,oid,'EXECUTE WITH GRANT OPTION')
          or has_function_privilege(client,oid,'EXECUTE') <>
            ((client='authenticated' and proname in ('is_active_owner','manual_transaction','write_category','write_account','write_fx','account_overview','pending_fx'))

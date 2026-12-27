@@ -1,13 +1,28 @@
+import { displayDate, parseDate } from '@/lib/dateTime'
 import { getSupabase } from '@/lib/supabase/client'
-import { currencies, decimal } from '@/features/accounts/model'
+import { currencies, decimal, type Account } from '@/features/accounts/model'
 import type { Kind } from '@/features/categories/model'
 
-export type Entry = {
+type Single = {
   owner:string; account:string; currency:string; type:Kind; category:string; version:number
   date:string; amount:string; description:string|null
 }
-export type Receipt = Pick<Entry,'account'|'currency'|'type'|'amount'|'date'> & {
-  id:string; manual_transaction:'saved'; eur:string|null
+type Transfer = Pick<Single,'owner'|'account'|'amount'|'date'|'description'> & {
+  type:'transfer'; expected:Account['snapshot']; toAccount:string; toExpected:Account['snapshot']; toAmount:string
+  fee:Pick<Single,'account'|'amount'|'category'|'version'>|null
+}
+export type Entry = Single | Transfer
+type Side = { account:string; currency:string; amount:string; eur:string|null }
+export type Receipt = Side & { id:string; manual_transaction:'saved'; date:string } & (
+  { type:Kind } | { type:'transfer'; toAccount:string; toCurrency:string; toAmount:string; toEur:string|null
+    fee:(Side & { id:string })|null }
+)
+
+// Preview only. PostgreSQL computes and records the actual balances.
+export function netChange(principal:string, fee:string, outgoing:boolean) {
+  const value = (outgoing ? -1n : 1n)*cents(principal)-cents(fee)
+  const digits = (value<0n ? -value : value).toString().padStart(3,'0')
+  return (value<0n ? '-' : '')+digits.slice(0,-2)+'.'+digits.slice(-2)
 }
 
 export function positiveAmount(input:string) {
@@ -15,26 +30,77 @@ export function positiveAmount(input:string) {
   return value && !value.startsWith('-') && /[1-9]/.test(value) ? value : null
 }
 
-export function validReceipt(value:unknown):value is Receipt {
-  const r = value as Receipt
-  const money = (s:unknown) => typeof s==='string' && /^\d+\.\d{2}$/.test(s)
-  return r?.manual_transaction==='saved' && typeof r.id==='string' && typeof r.account==='string' &&
-    currencies.some(c => c===r.currency) && (r.type==='income' || r.type==='expense') &&
-    typeof r.date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && money(r.amount) &&
-    (r.eur===null || money(r.eur))
+const uuid = (id:unknown) => typeof id==='string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+const cents = (s:string) => {
+  const [whole,fraction=''] = s.split('.')
+  return BigInt(whole! + fraction.padEnd(2,'0'))
 }
 
-export async function transact(key:string,owner:string,entry?:Entry) {
+function validSide(side:Side) {
+  return uuid(side.account) && currencies.some(c => c===side.currency) &&
+    typeof side.amount==='string' && /^(0|[1-9]\d{0,15})\.\d{2}$/.test(side.amount) && cents(side.amount)>0n &&
+    (side.currency==='EUR' ? side.eur===side.amount :
+      side.eur===null || (typeof side.eur==='string' && /^(0|[1-9]\d{0,17})\.\d{2}$/.test(side.eur)))
+}
+
+// Verify that at least one positive numeric(24,12) quote can produce all
+// supplied EUR values for this currency. For positive half-up rounding,
+// the lower half-cent is inclusive and the upper half-cent is exclusive.
+function consistentValuations(...sides:Side[]) {
+  if (sides.some(s => s.eur===null)) return sides.every(s => s.eur===null)
+  const scale = 10n**12n
+  let low = 1n, high = 10n**24n-1n
+  for (const side of sides) {
+    const amount = 2n*cents(side.amount)
+    const value = 2n*cents(side.eur!)
+    const first = ((value-1n)*scale+amount-1n)/amount
+    const last = ((value+1n)*scale-1n)/amount
+    if (first>low) low=first
+    if (last<high) high=last
+  }
+  return low<=high
+}
+
+export function validReceipt(value:unknown,original?:Entry):value is Receipt {
+  const r = value as Receipt
+  if (r?.manual_transaction!=='saved' || !uuid(r.id) || !validSide(r) || !consistentValuations(r) ||
+      typeof r.date!=='string' || parseDate(displayDate(r.date))!==r.date) return false
+  if (original && (original.type!==r.type || original.account!==r.account || original.date!==r.date ||
+      cents(original.amount)!==cents(r.amount) ||
+      (original.type==='transfer' ? original.expected.currency_code : original.currency)!==r.currency)) return false
+  // All required keys are checked here, including explicit nulls.
+  if (r.type!=='transfer') return (r.type==='income' || r.type==='expense') && Object.keys(r).length===8
+  const to = { account:r.toAccount,amount:r.toAmount,currency:r.toCurrency,eur:r.toEur }
+  if (Object.keys(r).length!==13 || !validSide(to) || !consistentValuations(to) || r.account===to.account ||
+      (r.currency===to.currency && (r.amount!==to.amount || r.eur!==to.eur))) return false
+  const f = r.fee
+  if (f!==null) {
+    if (!f || Object.keys(f).length!==5 || !uuid(f.id) || f.id===r.id || !validSide(f)) return false
+    const payer = f.account===r.account ? r : f.account===to.account ? to : null
+    if (!payer || payer.currency!==f.currency || !consistentValuations(payer,f)) return false
+  }
+  if (original?.type!=='transfer') return true
+  return original.toAccount===to.account && original.toExpected.currency_code===to.currency &&
+    cents(original.toAmount)===cents(to.amount) &&
+    (original.fee===null ? f===null : !!f && original.fee.account===f.account &&
+      cents(original.fee.amount)===cents(f.amount))
+}
+
+export async function transact(key:string,owner:string,original?:Entry,lookup=false) {
+  const entry = lookup ? undefined : original
   const { data,error,status } = await getSupabase().rpc(entry ? 'create_transaction' : 'resolve_transaction',
     { request_key:key,payload:entry ?? { owner } })
   if (status===401 || status===403) return 'expired'
   if (error) {
-    if (!entry) return 'unknown'
+    if (!entry || status===0) return 'unknown'
     if (error.code==='22003') return 'overflow'
     if (error.code==='22008') return 'invalid_date'
-    return error.code==='P0001' ? error.message : 'unknown'
+    return error.code==='P0001' && typeof error.message==='string' && error.message!=='unknown'
+      ? error.message : 'invalid_receipt'
   }
+  if (status<200 || status>=300) return 'invalid_receipt'
   if (!entry && data && typeof data==='object' && 'manual_transaction' in data &&
-    data.manual_transaction==='not_saved') return null
-  return validReceipt(data) ? data : 'unknown'
+    Object.keys(data).length===1 && data.manual_transaction==='not_saved') return null
+  return validReceipt(data,original) ? data : 'invalid_receipt'
 }

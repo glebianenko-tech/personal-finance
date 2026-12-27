@@ -34,7 +34,32 @@ const recordExpense = (key:number,account=18,cat=31) => owner + `select public.c
   jsonb_build_object('owner',k(1),'account',k(${account}),'currency','EUR','category',k(${cat}),
     'version',1,'type','expense','amount','1','date',current_date,'description',null))`
 const resolveExpense = (key:number) => owner + `select public.resolve_transaction(k(${key}),jsonb_build_object('owner',k(1)))`
+const transfer = (key:number,from=800,to=801,fee='1',cat=31) => owner + `select public.create_transaction(k(${key}),
+  jsonb_build_object('owner',k(1),'type','transfer','account',k(${from}),'toAccount',k(${to}),
+    'expected','${fields}'::jsonb || '{"archived_at":null}'::jsonb,'toExpected','${fields}'::jsonb || '{"archived_at":null}'::jsonb,
+    'amount','5','toAmount','5','date',current_date,'description',null,
+    'fee',jsonb_build_object('account',k(${from}),'amount','${fee}','category',k(${cat}),'version',1)))`
+const attach = (parent:number) => `insert into transactions(user_id,type,from_account_id,from_amount,from_amount_eur,
+  category_id,fx_status,source,operation_date,parent_transaction_id)
+  values(k(1),'expense',k(10),1,1,k(31),'complete','manual','2026-01-10',k(${parent}))`
+const principal = (id:number) =>
+  `insert into debt_payments(user_id,debt_id,principal_transaction_id) values(k(1),k(70),k(${id}))`
 const raceCases: Race[] = [
+  ['fee before debt',attach(830),principal(830),'23514:fee_in_payment'],
+  ['debt before fee',principal(831),attach(831),'23514:invalid_fee_pair'],
+  ['stale debt snapshot',attach(832),'set transaction isolation level repeatable read; select count(*) from transactions; '+principal(832),'25000'],
+  ['serializable debt snapshot',attach(833),'set transaction isolation level serializable; select count(*) from transactions; '+principal(833),'25000'],
+  ['transfer replay',transfer(810),transfer(810),'ok'],
+  ['fee conflict',transfer(811),transfer(811,800,801,'2'),'P0001:payload_conflict'],
+  ['transfer before recovery',transfer(812),resolveExpense(812),'ok'],
+  ['recovery before transfer',resolveExpense(813),transfer(813),'P0001:payload_conflict'],
+  ['opposite transfers',transfer(814),transfer(815,801,800),'ok'],
+  ['archive before transfer',change(802),transfer(816,802),'P0001:stale_account'],
+  ['currency before transfer',change(803,'{"currency_code":"USD"}'),transfer(817,803),'P0001:stale_account'],
+  ['category before fee',category(804),transfer(818,800,801,'1',804),'P0001:stale_category'],
+  ['competing fees',attach(59),attach(59),'23505:transactions_active_fee'],
+  ['fee before parent mutation',attach(67),"update transactions set deleted_at=now() where id=k(67)",'23514:invalid_fee_pair'],
+  ['parent mutation before fee',"update transactions set operation_date='2026-01-11' where id=k(68)",attach(68),'23514:invalid_fee_pair'],
   ['expense replay',recordExpense(501),recordExpense(501),'ok'],
   ['recover after expense',recordExpense(502),resolveExpense(502),'ok'],
   ['late expense after recovery',resolveExpense(503),recordExpense(503),'P0001'],
@@ -61,6 +86,7 @@ const raceCases: Race[] = [
   ['single FX claim', "select public.claim_fx_run(k(150))",
     "do $$ begin if public.claim_fx_run(k(150)) then raise exception 'duplicate'; end if; end $$",'ok'],
   ['manual duplicate',rate,rate,'ok'],
+  ['transfer during FX confirmation',fill.replace('k(68)','k(69)'),transfer(819),'ok'],
   ['conversion version',fill,fill,'P0001'],
   ['same command',create,create,'ok'],
   ['stale edit',change(121,'{"description":"X"}'),change(121,'{"name":"Y"}'),'P0001'],
@@ -103,7 +129,7 @@ const raceCases: Race[] = [
     "insert into transactions(user_id,type,to_account_id,to_amount,to_amount_eur,fx_status,source,operation_date) values(k(1),'opening',k(16),1,1,'complete','manual',current_date+1)",'23514'],
 ]
 
-function session(db: string, name: string, query: string) {
+function session(db: string, name: string, query: string, expected = '') {
   const child = spawn('docker',['exec','-i',db,'psql','-XAtq','-U','postgres','-d','postgres',
     '-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose'],{ windowsHide:true, timeout:30000 })
   let error = ''
@@ -111,7 +137,13 @@ function session(db: string, name: string, query: string) {
   child.stdout.resume()
   const done = new Promise<string>(resolve => {
     child.on('error', () => resolve('spawn'))
-    child.on('close',code => resolve(code === 0 ? 'ok' : error.match(/ERROR:\s+([0-9A-Z]{5}):/)?.[1] ?? 'psql'))
+    child.on('close',code => {
+      const state = error.match(/ERROR:\s+([0-9A-Z]{5}):/)?.[1] ?? 'psql'
+      const detail = expected.split(':')[1]
+      const matches = detail && (error.includes('CONSTRAINT NAME:  '+detail) ||
+        error.split(/\r?\n/).some(line => line.trimEnd().endsWith(state+': '+detail)))
+      resolve(code===0 ? 'ok' : matches ? state+':'+detail : state)
+    })
   })
   const statement = query.replace(/\bk\((\d+)\)/g, "md5('dev008-test-$1')::uuid")
   child.stdin.write("set application_name = '" + name + "'; set statement_timeout='15s'; begin;\n" + statement + ';\n')
@@ -130,8 +162,17 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     }
     throw new Error('Не подтверждено пересечение транзакций')
   }
-  sql(`insert into accounts(id,user_id,name,type,currency_code)
+  sql(`insert into transactions(id,user_id,type,from_account_id,to_account_id,from_amount,to_amount,
+      from_amount_eur,to_amount_eur,operation_date,fx_status,source)
+    select md5('dev008-test-'||i)::uuid,user_id,type,from_account_id,to_account_id,from_amount,to_amount,
+      from_amount_eur,to_amount_eur,operation_date,fx_status,source from transactions cross join generate_series(830,833) i
+      where id=md5('dev008-test-60')::uuid;
+    insert into accounts(id,user_id,name,type,currency_code)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank','EUR' from generate_series(510,511) i;
+    insert into accounts(id,user_id,name,type,currency_code)
+    select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank','EUR' from generate_series(800,803) i;
+    insert into categories(id,user_id,name,type)
+    values(md5('dev008-test-804')::uuid,md5('dev008-test-1')::uuid,'Test','expense');
     insert into categories(id,user_id,name,type)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense' from generate_series(512,513) i;
     insert into categories(id,user_id,name,type)
@@ -144,7 +185,7 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     let b
     try {
       await until("application_name='dev008_a' and state='idle in transaction'")
-      b = session(db,'dev008_b',second)
+      b = session(db,'dev008_b',second,expected)
       b.finish()
       if (waits) await until("application_name='dev008_b' and cardinality(pg_blocking_pids(pid))>0")
       else await b.done
@@ -155,12 +196,46 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     if (result[0] !== 'ok' || result[1] !== expected) throw new Error(label + ' ' + result.join('/'))
     console.log('Concurrent OK: ' + label + ' ' + expected)
   }
-  sql(`do $$ begin
+  sql(`do $$
+  declare
+    n integer;
+    request_row operation_requests;
+    transfer_row transactions;
+    fee_row transactions;
+  begin
+    for n in 810..819 loop
+      select * into request_row from operation_requests where user_id=md5('dev008-test-1')::uuid
+        and idempotency_key=md5('dev008-test-'||n)::uuid;
+      if n in (816,817,818) then
+        if found then raise exception 'PF_TEST_rejected_transfer_%',n; end if;
+        continue;
+      end if;
+      if request_row.completed_at is null then raise exception 'PF_TEST_missing_transfer_%',n; end if;
+      if n=813 then
+        if request_row.result is distinct from '{"manual_transaction":"not_saved"}'::jsonb
+          or exists(select from audit_log where request_id=request_row.id) then raise exception 'PF_TEST_late_transfer'; end if;
+        continue;
+      end if;
+      select * into strict transfer_row from transactions where id=(request_row.result->>'id')::uuid;
+      select * into strict fee_row from transactions where parent_transaction_id=transfer_row.id;
+      if request_row.result->>'manual_transaction' is distinct from 'saved' or transfer_row.type<>'transfer' or fee_row.type<>'expense'
+        or transfer_row.from_account_id<>md5('dev008-test-'||case when n=815 then 801 else 800 end)::uuid
+        or transfer_row.to_account_id<>md5('dev008-test-'||case when n=815 then 800 else 801 end)::uuid
+        or transfer_row.from_amount<>5 or transfer_row.to_amount<>5 or fee_row.from_amount<>1 or fee_row.from_account_id<>transfer_row.from_account_id
+        or fee_row.id is distinct from (request_row.result#>>'{fee,id}')::uuid
+        or (select count(*) from audit_log where request_id=request_row.id)<>2
+        or (select count(distinct entity_id) from audit_log where request_id=request_row.id and action='create'
+          and entity_type='transactions' and entity_id in (transfer_row.id,fee_row.id) and new_data->>'id'=entity_id::text)<>2
+        then raise exception 'PF_TEST_transfer_request_%',n; end if;
+    end loop;
+    if (select count(*) from transactions where from_account_id in
+      (md5('dev008-test-800')::uuid,md5('dev008-test-801')::uuid))<>12
+      then raise exception 'PF_TEST_transfer_races'; end if;
     if (select count(*) from transactions where from_account_id=md5('dev008-test-18')::uuid)<>3
       then raise exception 'PF_TEST_manual_races'; end if;
     if exists(select from categories c join categories p on p.id=c.parent_id
         where c.archived_at is null and p.archived_at is not null)
-      or (select count(*) from audit_log where entity_type='categories')<>16
+      or (select count(*) from audit_log where entity_type='categories')<>17
       or (select count(*) from categories where name='Child')<>3
       or not exists(select from transactions where category_id=md5('dev008-test-315')::uuid)
     then raise exception 'PF_TEST_category_races'; end if;

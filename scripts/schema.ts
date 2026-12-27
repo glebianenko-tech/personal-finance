@@ -17,6 +17,9 @@ export function checkColumns(sql: (input: string) => string) {
     if (fk) references.push(name + '>' + fk[1])
   }
   if (expected.length !== 157 || references.length !== 37) throw new Error('Проверьте словарь ERD')
+  // Approved DEV-016 addendum to the versioned ERD.
+  expected.push('transactions.parent_transaction_id?:UUID','transactions.deleted_with_parent:BOOLEAN')
+  references.push('transactions.parent_transaction_id>transactions.id')
   references.push('audit_log.request_id>operation_requests.id')
   const actual = sql(`
     select c.relname || '.' || a.attname || case when a.attnotnull then '' else '?' end || ':' ||
@@ -43,5 +46,5 @@ export function checkColumns(sql: (input: string) => string) {
     where f.contype='f' and src.relnamespace='public'::regnamespace;
   `).split(/\r?\n/)
   if (references.sort().join() !== links.sort().join()) throw new Error('Расхождение FK с ERD и Q-13')
-  console.log('ERD: 18 таблиц, 157 полей, 38 внешних связей с учётом Q-13.')
+  console.log('ERD: 18 tables, 159 fields, 39 foreign keys including Q-13 and DEV-016.')
 }

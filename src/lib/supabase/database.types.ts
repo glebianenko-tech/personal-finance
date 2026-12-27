@@ -346,17 +346,23 @@ isOneToOne: false
                   ]
                 },"transactions": {
                   Row: {
-                    "category_id": string | null,"created_at": string,"deleted_at": string | null,"description": string | null,"from_account_id": string | null,"from_amount": number | null,"from_amount_eur": number | null,"from_fx_rate_id": string | null,"fx_status": string,"id": string,"operation_date": string,"source": string,"to_account_id": string | null,"to_amount": number | null,"to_amount_eur": number | null,"to_fx_rate_id": string | null,"type": string,"updated_at": string,"user_id": string,"version": number
+                    "category_id": string | null,"created_at": string,"deleted_at": string | null,"deleted_with_parent": boolean,"description": string | null,"from_account_id": string | null,"from_amount": number | null,"from_amount_eur": number | null,"from_fx_rate_id": string | null,"fx_status": string,"id": string,"operation_date": string,"parent_transaction_id": string | null,"source": string,"to_account_id": string | null,"to_amount": number | null,"to_amount_eur": number | null,"to_fx_rate_id": string | null,"type": string,"updated_at": string,"user_id": string,"version": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "category_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"description"?: string | null,"from_account_id"?: string | null,"from_amount"?: number | null,"from_amount_eur"?: number | null,"from_fx_rate_id"?: string | null,"fx_status": string,"id"?: string,"operation_date": string,"source": string,"to_account_id"?: string | null,"to_amount"?: number | null,"to_amount_eur"?: number | null,"to_fx_rate_id"?: string | null,"type": string,"updated_at"?: string,"user_id": string,"version"?: number
+                    "category_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"deleted_with_parent"?: boolean,"description"?: string | null,"from_account_id"?: string | null,"from_amount"?: number | null,"from_amount_eur"?: number | null,"from_fx_rate_id"?: string | null,"fx_status": string,"id"?: string,"operation_date": string,"parent_transaction_id"?: string | null,"source": string,"to_account_id"?: string | null,"to_amount"?: number | null,"to_amount_eur"?: number | null,"to_fx_rate_id"?: string | null,"type": string,"updated_at"?: string,"user_id": string,"version"?: number
                   }
                   Update: {
-                    "category_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"description"?: string | null,"from_account_id"?: string | null,"from_amount"?: number | null,"from_amount_eur"?: number | null,"from_fx_rate_id"?: string | null,"fx_status"?: string,"id"?: string,"operation_date"?: string,"source"?: string,"to_account_id"?: string | null,"to_amount"?: number | null,"to_amount_eur"?: number | null,"to_fx_rate_id"?: string | null,"type"?: string,"updated_at"?: string,"user_id"?: string,"version"?: number
+                    "category_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"deleted_with_parent"?: boolean,"description"?: string | null,"from_account_id"?: string | null,"from_amount"?: number | null,"from_amount_eur"?: number | null,"from_fx_rate_id"?: string | null,"fx_status"?: string,"id"?: string,"operation_date"?: string,"parent_transaction_id"?: string | null,"source"?: string,"to_account_id"?: string | null,"to_amount"?: number | null,"to_amount_eur"?: number | null,"to_fx_rate_id"?: string | null,"type"?: string,"updated_at"?: string,"user_id"?: string,"version"?: number
                   }
                   Relationships: [
                     {
+      foreignKeyName: "fee_parent"
+      columns: ["user_id","parent_transaction_id"]
+isOneToOne: false
+      referencedRelation: "transactions"
+      referencedColumns: ["user_id","id"]
+    },{
       foreignKeyName: "transactions_from_fx_rate_id_fkey"
       columns: ["from_fx_rate_id"]
 isOneToOne: false

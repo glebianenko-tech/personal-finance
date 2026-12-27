@@ -71,8 +71,8 @@ test('manual entry: fields, dates, category paths, exact retry and remembered se
   await page.route('**/rpc/create_transaction*',route => {
     calls.push(route.request().postData()!)
     if (calls.length===1) return route.abort()
-    return route.fulfill({ json:{ ...route.request().postDataJSON().payload,
-      id:randomUUID(),manual_transaction:'saved',eur:null } })
+    const { type,account,currency,amount,date } = route.request().postDataJSON().payload
+    return route.fulfill({ json:{ type,account,currency,amount,date,id:randomUUID(),manual_transaction:'saved',eur:null } })
   })
   await login(page)
   const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
@@ -136,7 +136,7 @@ for (const outcome of ['saved','not_saved','unknown'] as const) {
       if (writes.length===1) return route.abort()
       if (writes.length===2) return route.fulfill({ status:400,json:{ code:'P0001',message:'before_opening' } })
       deliver(route.request().postDataJSON().request_key)
-      return route.fulfill({ json:receipt })
+      return route.fulfill({ json:{ ...receipt,date:route.request().postDataJSON().payload.date } })
     })
     await page.route('**/rpc/resolve_transaction*',async route => {
       const { request_key:key,payload } = route.request().postDataJSON()
@@ -173,7 +173,7 @@ for (const outcome of ['saved','not_saved','unknown'] as const) {
       await expect(page.getByText('Расход · 7,25 USD · 02.01.2026')).toBeVisible()
       await expect(page.getByRole('alert')).toHaveCount(0)
     } else {
-      await expect(page.getByRole('alert')).toContainText(outcome==='unknown' ? 'не сохранена' : 'раньше начального')
+      await expect(page.getByRole('alert')).toContainText('раньше начального')
       expect(deliver(key)).toBe('not_saved')
       await page.locator('#entry-date').fill('03012026')
       await click('Сохранить')
@@ -411,3 +411,191 @@ test('late read after logout never reaches the page', async ({page}) => {
   await response
   await expect(page.getByText(item.snapshot.name,{ exact:true })).toHaveCount(0)
 })
+
+for (const width of [320,1280]) test('transfer preview, fee and lost response at '+width,async ({page}) => {
+  await page.setViewportSize({ width,height:800 })
+  const dest = { ...item,id:randomUUID(),snapshot:{ ...item.snapshot,name:'Карта',currency_code:'EUR' } }
+  const cat = { id:randomUUID(),type:'expense',parent_id:null,name:'Сборы',archived_at:null,version:2 }
+  await page.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData([item,dest]) }))
+  await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+  await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:[cat] }))
+  const writes:string[] = []
+  const saved = { manual_transaction:'saved',id:randomUUID(),account:item.id,currency:'USD',eur:null,
+    type:'transfer',date:'2026-01-02',amount:'1000.00',toAccount:dest.id,toCurrency:'EUR',toAmount:'900.00',
+    toEur:'900.00',fee:{ id:randomUUID(),account:dest.id,currency:'EUR',amount:'3.00',eur:'3.00' } }
+  await page.route('**/rpc/create_transaction*',route => {
+    writes.push(route.request().postData()!)
+    if (writes.length===1) return route.abort()
+    return route.fulfill({ status:400,json:{ code:'P0001',message:'stale_category' } })
+  })
+  let checks = 0
+  await page.route('**/rpc/resolve_transaction*',route => {
+    expect(route.request().postDataJSON()).toEqual({ request_key:JSON.parse(writes[0]!).request_key,payload:{ owner:'alice' } })
+    return route.fulfill({ json:++checks===1 ? { ...saved,fee:{} } : saved })
+  })
+  await login(page)
+  const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+  await click('Внести')
+  await click('Перевод')
+  await page.locator('#entry-account').selectOption(item.id)
+  await page.locator('#entry-to').selectOption(dest.id)
+  await page.locator('#entry-date').fill('02012026')
+  await page.locator('#entry-amount').fill('1000')
+  await page.locator('#entry-credit').fill('900')
+  await page.getByLabel('Учесть комиссию').check()
+  await page.locator('#entry-payer').selectOption(dest.id)
+  await page.locator('#entry-fee').fill('3')
+  await page.locator('#entry-category').selectOption(cat.id)
+  await expect(page.getByText('Карта · 897,00 €',{ exact:true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  await click('Сохранить')
+  await click('Повторить сохранение')
+  await expect(page.locator('#entry-amount')).toHaveCount(0)
+  await click('Проверить результат')
+  await expect(page.getByText('Комиссия · 3,00 € · Карта')).toBeVisible()
+  expect(writes).toEqual([writes[0],writes[0]])
+  expect(JSON.parse(writes[0]!).payload).toMatchObject({ type:'transfer',expected:item.snapshot,toExpected:dest.snapshot,
+    fee:{ account:dest.id,amount:'3',version:2,category:cat.id } })
+  expect(await page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))).toBeNull()
+  await expect(page.getByLabel('Учесть комиссию')).not.toBeChecked()
+})
+
+test('same currency transfer needs no category and blocks unsafe submission',async ({page}) => {
+  const dest = { ...item,id:randomUUID(),snapshot:{ ...item.snapshot,name:'Резерв' },
+    opening:{ date:'2026-01-02',amount:'1.00',eur:null } }
+  await page.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData([item,dest]) }))
+  await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+  await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:[] }))
+  let calls = 0
+  await page.route('**/rpc/create_transaction*',async route => {
+    calls++
+    const { payload } = route.request().postDataJSON()
+    expect(payload).toMatchObject({ amount:'500',toAmount:'500',fee:null,date:'2026-01-02' })
+    await route.fulfill({ json:{ type:'transfer',account:item.id,toAccount:dest.id,date:payload.date,
+      fee:null,amount:'500.00',toAmount:'500.00',currency:'USD',toCurrency:'USD',
+      manual_transaction:'saved',id:randomUUID(),eur:null,toEur:null } })
+  })
+  await login(page)
+  const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+  await click('Внести')
+  await click('Перевод')
+  await page.locator('#entry-account').selectOption(item.id)
+  await page.locator('#entry-to').selectOption(dest.id)
+  await expect(page.locator('#entry-credit')).toHaveCount(0)
+  await page.locator('#entry-date').fill('01012026')
+  await page.locator('#entry-amount').fill('500')
+  await click('Сохранить')
+  await expect(page.getByText('Дата раньше начального остатка.')).toBeVisible()
+  await page.locator('#entry-date').fill('02012026')
+  await page.getByLabel('Учесть комиссию').check()
+  await expect(page.getByRole('button',{ name:'Сохранить',exact:true })).toBeDisabled()
+  await page.getByLabel('Учесть комиссию').uncheck()
+  await page.evaluate(() => {
+    Object.assign(window,{ originalSetItem:Storage.prototype.setItem })
+    Storage.prototype.setItem = () => { throw new Error() }
+  })
+  await click('Сохранить')
+  await expect(page.getByText('Проверить результат')).toBeVisible()
+  expect(calls).toBe(0)
+  await page.evaluate(() => Reflect.set(Storage.prototype,'setItem',Reflect.get(window,'originalSetItem')))
+  await click('Проверить результат')
+  await page.getByRole('button',{ name:'Сохранить',exact:true }).evaluate(button => {
+    const save = button as HTMLButtonElement
+    save.click()
+    save.click()
+  })
+  await expect(page.getByText('Операция сохранена')).toBeVisible()
+  expect(calls).toBe(1)
+})
+
+for (const outcome of ['stale_account','stale_category','invalid_receipt','invalid_json','invalid_error'] as const) {
+  test('DEV-016 lookup-only recovery after '+outcome,async ({page}) => {
+    const malformed = outcome.startsWith('invalid_')
+    const dest = { ...item,id:randomUUID(),history:false,balance:'0.00',
+      snapshot:{ ...item.snapshot,name:'Карта',currency_code:'EUR' } }
+    const cat = { id:randomUUID(),type:'expense',parent_id:null,name:'Сборы',archived_at:null,version:1 }
+    const saved = { manual_transaction:'saved',id:randomUUID(),type:'transfer',date:'2026-01-02',
+      account:item.id,currency:'USD',amount:'100.00',eur:null,toAccount:dest.id,toCurrency:'EUR',toAmount:'90.00',
+      toEur:'90.00',fee:{ id:randomUUID(),account:dest.id,currency:'EUR',amount:'3.00',eur:'3.00' } }
+    const writes:string[] = []
+    let checks = 0
+    await page.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData([item,dest]) }))
+    await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+    await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:[cat] }))
+    await page.route('**/rpc/create_transaction*',route => {
+      const { payload,request_key } = route.request().postDataJSON()
+      writes.push(request_key)
+      if (writes.length===1) {
+        if (outcome==='invalid_json') return route.fulfill({ contentType:'application/json',body:'{' })
+        if (outcome==='invalid_error') return route.fulfill({ status:400,json:{ code:'P0001',message:null } })
+        if (outcome==='invalid_receipt') return route.fulfill({ json:{ ...saved,fee:null } })
+        if (outcome==='stale_account') dest.snapshot.currency_code='USD'
+        else cat.version++
+        return route.fulfill({ status:400,json:{ code:'P0001',message:outcome } })
+      }
+      expect(payload.fee.version).toBe(cat.version)
+      expect(payload.toExpected.currency_code).toBe(dest.snapshot.currency_code)
+      const same = outcome==='stale_account'
+      return route.fulfill({ json:{ ...saved,id:randomUUID(),toCurrency:dest.snapshot.currency_code,
+        toAmount:same ? '100.00' : '90.00',toEur:same ? null : '90.00',
+        fee:{ ...saved.fee,currency:dest.snapshot.currency_code,eur:same ? null : '3.00' } } })
+    })
+    await page.route('**/rpc/resolve_transaction*',route => {
+      checks++
+      expect(route.request().postDataJSON()).toEqual({ request_key:writes[0],payload:{ owner:'alice' } })
+      if (malformed) return route.fulfill({ json:checks===1 ?
+        { ...saved,toAmount:'91.00',toEur:'91.00' } : saved })
+      if (checks===1) return route.fulfill({ status:400,json:{ code:'P0001',message:'not_saved' } })
+      return route.fulfill({ json:{ manual_transaction:'not_saved' } })
+    })
+    const key = () => page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))
+    const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+    const save = page.getByRole('button',{ name:'Сохранить',exact:true })
+    async function fill() {
+      await page.locator('#entry-account').selectOption(item.id)
+      await page.locator('#entry-to').selectOption(dest.id)
+      await page.locator('#entry-date').fill('02012026')
+      await page.locator('#entry-amount').fill('100')
+      if (dest.snapshot.currency_code==='EUR') await page.locator('#entry-credit').fill('90')
+      await page.getByLabel('Учесть комиссию').check()
+      await page.locator('#entry-payer').selectOption(dest.id)
+      await page.locator('#entry-fee').fill('3')
+      await page.locator('#entry-category').selectOption(cat.id)
+    }
+    await login(page)
+    await click('Внести')
+    await click('Перевод')
+    await fill()
+    await save.click()
+    await expect(page.getByText('Проверить результат')).toBeVisible()
+    expect(await key()).toBe(writes[0])
+    if (malformed) {
+      expect(checks).toBe(0)
+      await click('Проверить результат')
+      await expect(page.getByText('Проверить результат')).toBeVisible()
+      expect(await key()).toBe(writes[0])
+    }
+    await click('Проверить результат')
+    if (!malformed) {
+      await expect(page.getByRole('alert')).toContainText(outcome==='stale_account' ? 'Счёт недоступен' : 'Категория изменилась')
+      expect(await key()).toBeNull()
+      await expect(page.locator('#entry-account')).toHaveValue('')
+      await expect(page.locator('#entry-to')).toHaveValue('')
+      await expect(page.locator('#entry-amount')).toHaveValue('')
+      await expect(page.getByLabel('Учесть комиссию')).not.toBeChecked()
+      await fill()
+      await expect(save).toBeDisabled()
+      const confirm = page.getByLabel(/Подтверждаю новую операцию/)
+      await confirm.check()
+      await page.locator('#entry-description').fill('Исправлено')
+      await expect(save).toBeDisabled()
+      await confirm.check()
+      await save.click()
+    }
+    await expect(page.getByText('Операция сохранена')).toBeVisible()
+    expect(checks).toBe(2)
+    expect(await key()).toBeNull()
+    expect(writes.length).toBe(malformed ? 1 : 2)
+    expect(new Set(writes).size).toBe(writes.length)
+  })
+}
