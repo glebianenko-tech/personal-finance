@@ -4,7 +4,7 @@
 
 ## Состояние проекта
 
-**DEV-016 — Product Owner and architecture approval received on 27 December 2026.** Transfers and exchange are available in “Внести” → “Перевод”. [Original UAT 15/15, targeted UAT 3/3 and architecture review](docs/21_DEV-016_Plan.md). Progress remains 15/48 (31.25%) pending CI and final verification.
+**DEV-016 — Done.** Transfers and exchange are available in “Внести” → “Перевод”. [Acceptance, architecture review and CI](docs/21_DEV-016_Plan.md). Product Owner UAT 15/15 and targeted UAT 3/3 passed. Progress is **16/48 (33.33%)**. Reassess TD-001 before DEV-020 and resolve RISK-015-01 before Production.
 
 **DEV-015 — Done.** Финальное архитектурное ревью пройдено, AR-015-01 закрыто. UAT 12/12, Product Owner принял функциональность без замечаний. «Внести» → ручной расход или доход. Миграция 015 применена на Local без сброса. [Решения P-015-01–06, отчёт и 12 сценариев приёмки](docs/20_DEV-015_Income_Expenses.md). Реализация `e82b382` вошла в `main` через fast-forward. [CI main](https://github.com/glebianenko-tech/personal-finance/actions/runs/51966499099). Закрыто 15/48 (31,25%). Дополнительные расходы €0.
 

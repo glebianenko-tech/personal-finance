@@ -1,8 +1,8 @@
 # DEV-016 — Transfers and currency exchange
 
-**Design approved · AR-016-01 resolved in design · implemented · Product Owner UAT accepted 15/15**
+**DEV-016 Done · Product Owner UAT 15/15 · targeted UAT 3/3 · independent architecture re-review passed**
 
-26 December 2026 · branch `dev-016-transfers` · main `b285cad02dfbe2d2f8ad3daaa91b3cfbfb1a29c1` · 15/48 complete (31.25%). Local only, synthetic data, €0. No deployment, commit or push.
+27 December 2026 · branch `dev-016-transfers` · base `b285cad02dfbe2d2f8ad3daaa91b3cfbfb1a29c1` · 16/48 complete (33.33%). Synthetic data only. Additional cost €0.
 
 ## Scope and acceptance criteria
 
@@ -172,7 +172,7 @@ Only the owner-scoped UUID is persisted in sessionStorage. A transport failure b
 | Permissions and sessions | RLS and Auth passed with the existing Local throttling warning. Isolated integration 37/37. Real Auth and PIN recovered a committed transfer and fee exactly once after a lost response. |
 | Existing Local | Verified migration history through 016, applied only 01610 without reset. Schema, permissions, generated types and integration 37/37 passed. Local stopped with volumes preserved. |
 
-No Preview or Production changes. No commit, push or merge. Additional costs €0. The limitations recorded in the initial results still apply.
+No Preview or Production changes. The limitations recorded in the initial results still apply.
 
 ### Targeted UAT — 3/3 PASS, separate from U01–U15
 
@@ -182,6 +182,10 @@ On 27 December 2026 the Product Owner confirmed UAT-R01 and UAT-R02 passed and a
 2. **Изменение категории.** Измените категорию комиссии во второй вкладке перед сохранением. После отказа заполните перевод заново. Кнопка «Сохранить» должна оставаться недоступной до явного подтверждения. Измените сумму и убедитесь, что подтверждение сброшено.
 3. **Сбой проверки.** По протоколу автоматических тестов проверьте отказ первого запроса результата и некорректную квитанцию. До подтверждения доступна только кнопка «Проверить результат». Повторного списания нет. После подтверждения несохранённой операции новый ввод получает новый ключ.
 
-## Acceptance gate
+## Final acceptance and integration
 
-Final Product Owner and architecture acceptance received on 27 December 2026. AR-016-02 through AR-016-05 are closed. The independent re-review passed. Fast-forward integration is authorized subject to ADR-014 and all required CI checks.
+The Product Owner and architect approved DEV-016 on 27 December 2026. AR-016-01 was resolved in design and AR-016-02 through AR-016-05 were closed after remediation. The independent re-review passed.
+
+The ADR-014 inspection covered the complete index, staged diff, filenames, public author and committer aliases, and commit message. [Implementation bd7182f](https://github.com/glebianenko-tech/personal-finance/commit/bd7182f7659f604dfd40c415841ef983ffa6b7b4) passed both application and database on the [working branch](https://github.com/glebianenko-tech/personal-finance/actions/runs/52094733400) and [main](https://github.com/glebianenko-tech/personal-finance/actions/runs/52095523058). Protected main advanced by fast-forward from `b285cad`. Local and remote tips matched. Vite and Local were stopped with volumes preserved.
+
+All existing risks and technical debt remain tracked, including BUG-007-01, TL-008-01, TECH-015-01 and the Local authentication throttling limitation. Reassess TD-001 before DEV-020. RISK-015-01 requires resolution before Production. No deployment was performed.
