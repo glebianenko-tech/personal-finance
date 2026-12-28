@@ -4,7 +4,7 @@
 
 ## Состояние проекта
 
-**DEV-017 — Integration authorized.** Independent Architecture Review passed. The Product Owner waived manual UAT for integration on 28 December 2026. **Production gate OPEN — manual financial UAT is mandatory before Production.** [Decision and acceptance register](docs/23_DEV-017_UAT.md) · [Implementation and Russian exercises](docs/22_DEV-017_Reconciliation.md). Integrated progress remains 16/48. Additional costs €0.
+**DEV-017 — Done.** Account balances and reconciliation integrated. Progress **17/48 (35.42%)**. Additional costs €0. Independent Architecture Review passed. The Product Owner waived manual UAT for integration only. **Manual financial UAT remains mandatory before Production.** [Decision, CI and release gate](docs/23_DEV-017_UAT.md) · [Implementation and Russian exercises](docs/22_DEV-017_Reconciliation.md).
 
 **Backlog · UX-017-01 — Consistent Back navigation.** Open, non-blocking. Standardize “Назад” on nested screens, preserve context and pending request recovery, and avoid accidental submission. Scheduling remains open.
 

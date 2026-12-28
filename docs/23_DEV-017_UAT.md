@@ -65,6 +65,14 @@ The test Edge session and Vite runner were stopped. Supabase stopped normally fo
 - Authentication throttling remains tracked. Existing ADR-013, ADR-014 and prior risk decisions remain unchanged. See the [project registers](../README.md).
 - Physical iPhone Safari, Android Chrome, installed PWA, full assistive technology coverage, live midnight transition and large-ledger performance remain unverified.
 
-## Integration controls
+## Integration and closure
+
+**DEV-017 closed on 28 December 2026 · 17/48 (35.42%) · €0 additional cost.** The Product Owner authorized integration under the waiver above. The pre-Production manual financial UAT gate remains open. UX-017-01 stays in the backlog.
+
+The ADR-014 audit covered the complete 151-file index, the 22-file staged change, filenames, commit message and public author and committer identities. Manual review resolved the automated matches as public references, integrity hashes, templates and synthetic fixtures.
+
+[Implementation 5097648](https://github.com/glebianenko-tech/personal-finance/commit/509764869cea563e86771a5f3396f785a743846c) passed both application and database jobs on the [development branch](https://github.com/glebianenko-tech/personal-finance/actions/runs/52374253569). Protected main advanced by fast-forward from e95f9ef. [Main CI](https://github.com/glebianenko-tech/personal-finance/actions/runs/52375497744) passed both jobs, including cleanup. No deployment was performed.
+
+### Integration controls
 
 The approved baseline was reproduced from the two reviewed patches and all 19 code, migration and test files matched. Acceptance corrections affect documentation only. ADR-014 applies before every commit. Both application and database must pass for the exact branch commit before fast-forward and again on main. Keep the existing branch protections and deployment restrictions.
