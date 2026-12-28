@@ -12,6 +12,15 @@ type Transfer = Pick<Single,'owner'|'account'|'amount'|'date'|'description'> & {
   fee:Pick<Single,'account'|'amount'|'category'|'version'>|null
 }
 export type Entry = Single | Transfer
+export type Reconciliation = {
+  owner:string; account:string; expected:Account['snapshot']; type:'adjustment'; date:string; actual:string
+}
+export type Preview = { balance:string; difference:string; eur:string|null; today:string; revision:string }
+export type Adjustment = Reconciliation & { preview:Preview }
+export type Command = Entry | Adjustment
+export type AdjustmentReceipt = Pick<Adjustment,'type'|'account'|'actual'|'date'|'preview'> & {
+  currency:string; id:string|null; manual_transaction:'saved'|'unchanged'
+}
 type Side = { account:string; currency:string; amount:string; eur:string|null }
 export type Receipt = Side & { id:string; manual_transaction:'saved'; date:string } & (
   { type:Kind } | { type:'transfer'; toAccount:string; toCurrency:string; toAmount:string; toEur:string|null
@@ -87,7 +96,44 @@ export function validReceipt(value:unknown,original?:Entry):value is Receipt {
       cents(original.fee.amount)===cents(f.amount))
 }
 
-export async function transact(key:string,owner:string,original?:Entry,lookup=false) {
+function validDay(day:string) {
+  return typeof day==='string' && parseDate(displayDate(day))===day
+}
+
+export function validPreview(p:Preview,actual:string,date:string,currency:string,account:string) {
+  if (!p || Object.keys(p).length!==5 || typeof p.revision!=='string' || !/^[a-f0-9]{64}$/.test(p.revision) ||
+    !validDay(p.today) || !validDay(date) || date>p.today ||
+    typeof actual!=='string' || decimal(actual)!==actual ||
+    typeof p.balance!=='string' || !/^-?(0|[1-9]\d{0,16})\.\d{2}$/.test(p.balance) ||
+    typeof p.difference!=='string' || !/^-?(0|[1-9]\d{0,15})\.\d{2}$/.test(p.difference) ||
+    cents(actual)-cents(p.balance)!==cents(p.difference)) return false
+  if (p.difference==='0.00') return p.eur==='0.00'
+  const side = { account,currency,amount:p.difference.replace('-',''),eur:p.eur }
+  return validSide(side) && consistentValuations(side)
+}
+
+export async function previewReconciliation(payload:Reconciliation) {
+  const { data,error,status } = await getSupabase().rpc('preview_reconciliation',{ payload })
+  if (status===401 || status===403) return 'expired'
+  if (error) return error.code==='22003' ? 'overflow' :
+    error.code==='P0001' && typeof error.message==='string' ? error.message : 'invalid_preview'
+  if (status<200 || status>=300) return 'invalid_preview'
+  const p = data as Preview
+  return validPreview(p,payload.actual,payload.date,payload.expected.currency_code,payload.account) ? p : 'invalid_preview'
+}
+
+export function validAdjustment(value:unknown,original?:Command):value is AdjustmentReceipt {
+  const r = value as AdjustmentReceipt
+  if (r?.type!=='adjustment' || Object.keys(r).length!==8 || !uuid(r.account) ||
+    !currencies.some(c => c===r.currency) || !validPreview(r.preview,r.actual,r.date,r.currency,r.account)) return false
+  if (r.preview.difference==='0.00' ? r.manual_transaction!=='unchanged' || r.id!==null :
+    r.manual_transaction!=='saved' || !uuid(r.id)) return false
+  return !original || (original.type==='adjustment' && original.account===r.account &&
+    original.expected.currency_code===r.currency && original.date===r.date && original.actual===r.actual &&
+    (Object.keys(original.preview) as (keyof Preview)[]).every(k => original.preview[k]===r.preview[k]))
+}
+
+export async function transact(key:string,owner:string,original?:Command,lookup=false) {
   const entry = lookup ? undefined : original
   const { data,error,status } = await getSupabase().rpc(entry ? 'create_transaction' : 'resolve_transaction',
     { request_key:key,payload:entry ?? { owner } })
@@ -102,5 +148,6 @@ export async function transact(key:string,owner:string,original?:Entry,lookup=fa
   if (status<200 || status>=300) return 'invalid_receipt'
   if (!entry && data && typeof data==='object' && 'manual_transaction' in data &&
     Object.keys(data).length===1 && data.manual_transaction==='not_saved') return null
-  return validReceipt(data,original) ? data : 'invalid_receipt'
+  if (validAdjustment(data,original)) return data
+  return original?.type!=='adjustment' && validReceipt(data,original) ? data : 'invalid_receipt'
 }

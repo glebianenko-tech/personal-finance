@@ -4,6 +4,10 @@
 
 ## Состояние проекта
 
+**DEV-017 — Integration authorized.** Independent Architecture Review passed. The Product Owner waived manual UAT for integration on 28 December 2026. **Production gate OPEN — manual financial UAT is mandatory before Production.** [Decision and acceptance register](docs/23_DEV-017_UAT.md) · [Implementation and Russian exercises](docs/22_DEV-017_Reconciliation.md). Integrated progress remains 16/48. Additional costs €0.
+
+**Backlog · UX-017-01 — Consistent Back navigation.** Open, non-blocking. Standardize “Назад” on nested screens, preserve context and pending request recovery, and avoid accidental submission. Scheduling remains open.
+
 **DEV-016 — Done.** Transfers and exchange are available in “Внести” → “Перевод”. [Acceptance, architecture review and CI](docs/21_DEV-016_Plan.md). Product Owner UAT 15/15 and targeted UAT 3/3 passed. Progress is **16/48 (33.33%)**. Reassess TD-001 before DEV-020 and resolve RISK-015-01 before Production.
 
 **DEV-015 — Done.** Финальное архитектурное ревью пройдено, AR-015-01 закрыто. UAT 12/12, Product Owner принял функциональность без замечаний. «Внести» → ручной расход или доход. Миграция 015 применена на Local без сброса. [Решения P-015-01–06, отчёт и 12 сценариев приёмки](docs/20_DEV-015_Income_Expenses.md). Реализация `e82b382` вошла в `main` через fast-forward. [CI main](https://github.com/glebianenko-tech/personal-finance/actions/runs/51966499099). Закрыто 15/48 (31,25%). Дополнительные расходы €0.

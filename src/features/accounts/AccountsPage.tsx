@@ -4,6 +4,8 @@ import { Card } from '@/components/ui/card'
 import { displayDate, displayTimestamp } from '@/lib/dateTime'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { primary } from '@/features/auth/LoginPage'
+import { hasPending } from '@/features/transactions/pending'
+import { ReconciliationForm } from './ReconciliationForm'
 import { AccountForm } from './AccountForm'
 import { pending, writeAccount, type Command, type Pending } from './api'
 import { overview, pendingFx, type Overview, type Valued } from '@/features/fx/api'
@@ -71,8 +73,8 @@ function AccountList({ items, archived, open, add }: {
   </>
 }
 
-function Details({ account, data, edit, archive, busy }: {
-  account: Valued; data:Overview; edit:()=>void; archive:()=>void; busy:boolean
+function Details({ account, data, edit, archive, reconcile, busy }: {
+  account: Valued; data:Overview; edit:()=>void; archive:()=>void; reconcile:()=>void; busy:boolean
 }) {
   const [confirm,setConfirm] = useState(false)
   const { snapshot:s,opening } = account
@@ -110,7 +112,8 @@ function Details({ account, data, edit, archive, busy }: {
         <button className={primary} disabled={busy} onClick={archive}>Подтвердить архивирование</button>
         <button className={outline} disabled={busy} onClick={() => setConfirm(false)}>Отмена</button>
       </Card> : <>
-        <button className={primary} onClick={edit}>Редактировать</button>
+        <button className={primary} onClick={reconcile}>Сверить остаток</button>
+        <button className={outline} onClick={edit}>Редактировать</button>
         <button className={outline + ' disabled:opacity-60'} disabled={!!reason}
           onClick={() => setConfirm(true)}>Архивировать</button>
         {reason && <p className="text-sm">{reason}</p>}
@@ -121,6 +124,7 @@ function Details({ account, data, edit, archive, busy }: {
 export default function AccountsPage() {
   const { actions } = useAuth()
   const scope = actions.sessionScope()
+  const [reconciling,setReconciling] = useState(() => hasPending(actions.ownerId()))
   const [retry,setRetry] = useState(() => pending.get(scope))
   const [data,setData] = useState<Overview>()
   const items = data?.accounts
@@ -136,6 +140,7 @@ export default function AccountsPage() {
   const expire = () => actions.leave('Сессия истекла. Войдите снова.')
 
   useEffect(() => {
+    if (reconciling) return
     active.current = true
     let cancelled = false
     async function load() {
@@ -152,10 +157,10 @@ export default function AccountsPage() {
     }
     void load()
     return () => { cancelled = true; active.current = false }
-  }, [id,reload])
+  }, [id,reload,reconciling])
 
   useEffect(() => {
-    if (form || busy || retry) return
+    if (reconciling || form || busy || retry) return
     const refresh = () => {
       if (document.visibilityState === 'visible') setReload(n => n+1)
     }
@@ -165,7 +170,7 @@ export default function AccountsPage() {
       clearInterval(timer)
       document.removeEventListener('visibilitychange',refresh)
     }
-  },[form,busy,retry])
+  },[form,busy,retry,reconciling])
 
   function open(next = '') {
     setData(undefined)
@@ -195,6 +200,11 @@ export default function AccountsPage() {
     if (!pending.has(scope)) void send({ ...command,key:crypto.randomUUID() })
   }
 
+  if (reconciling) return <ReconciliationForm account={account} close={() => {
+    setReconciling(false)
+    open(id)
+  }}/>
+
   if (retry) return <section className="grid content-start gap-4">
     <h1 className="text-heading font-semibold">Сохранение не подтверждено</h1>
     <p>Проверьте подключение и повторите тот же запрос. Повтор не создаст дубликат.</p>
@@ -220,7 +230,7 @@ export default function AccountsPage() {
     {!data || !items ? !error && <p role="status">Загружаем счета…</p> :
       rates ? <RatesPanel data={data} reload={() => setReload(n => n+1)} back={() => { setRates(false); open() }} /> :
       form ? <Card><AccountForm account={account} busy={busy} onSave={save} /></Card> :
-      account ? <Details account={account} data={data} busy={busy} edit={() => setForm(true)}
+      account ? <Details reconcile={() => setReconciling(true)} account={account} data={data} busy={busy} edit={() => setForm(true)}
         archive={() => save({ action:'archive_account',payload:{ id,expected:account.snapshot } })} /> :
       <>
         {!archived && <Summary data={data} show={() => setRates(true)} />}

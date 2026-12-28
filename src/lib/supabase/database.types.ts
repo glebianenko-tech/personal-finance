@@ -520,6 +520,9 @@ isOneToOne: false
 "initialize_categories":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"preview_reconciliation":
+{ Args: { "payload": Json }; Returns: Json
+                           },
 "read_account_overview":
 { Args: { "account_id"?: string }; Returns: Json
                            },

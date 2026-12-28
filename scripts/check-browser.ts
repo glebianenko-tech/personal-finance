@@ -163,7 +163,10 @@ export async function browserCheck(key: string, login: string, password: string)
     await page.locator('#entry-description').fill('Manual fixture')
     let manualKey = ''
     let recovered = false
+    let adjustmentWrites = 0
     await page.route('**/rpc/create_transaction*',async route => {
+      // Count attempts before the lost-response fixture can suppress a duplicate.
+      if (route.request().postDataJSON().payload.type==='adjustment') adjustmentWrites++
       if (manualKey) return route.abort()
       manualKey = route.request().postDataJSON().request_key
       const result = await route.fetch()
@@ -217,6 +220,25 @@ export async function browserCheck(key: string, login: string, password: string)
     await click('Счета')
     await page.getByText('−1 223,61 USD',{ exact:true }).waitFor()
     console.log('Recovered exchange and fee exactly once after PIN.')
+    await page.getByText('EUR fixture',{ exact:true }).click()
+    await click('Сверить остаток')
+    await page.locator('#reconcile-actual').fill('-12,25')
+    await click('Рассчитать разницу')
+    await page.getByText('Разница · −2,25 €').waitFor()
+    manualKey=''
+    recovered=false
+    await page.getByRole('button',{ name:'Подтвердить корректировку',exact:true }).dblclick()
+    await page.getByText('Повторить сохранение').waitFor()
+    await page.reload()
+    await page.locator('#pin').waitFor()
+    if (recovered) throw new Error()
+    await unlock(page)
+    await page.getByText('Корректировка сохранена').waitFor()
+    if (!recovered) throw new Error()
+    await click('Счета')
+    await page.getByText('−12,25 €',{ exact:true }).waitFor()
+    if (adjustmentWrites!==1 || !manualKey) throw new Error()
+    console.log('Reconciliation recovered once after reload and PIN.')
     // Transfer the browser storage in memory only. Never write session files or traces.
     const storageState = await page.context().storageState({ indexedDB: true })
     await browser.close()
@@ -296,6 +318,7 @@ export async function browserCheck(key: string, login: string, password: string)
     await first.goBack()
     await first.locator('#login').waitFor()
     console.log('Штатный выход и возврат назад проверены.')
+    return manualKey
   } catch (error) {
     const line = error instanceof Error && error.stack?.match(/check-browser\.ts:(\d+)/)?.[1]
     throw new Error('PF_TEST_browser_line_' + (line || 'unknown'))

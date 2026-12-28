@@ -33,6 +33,12 @@ const restoreChild = (id:number) => owner + `select public.restore_category(gen_
 const recordExpense = (key:number,account=18,cat=31) => owner + `select public.create_transaction(k(${key}),
   jsonb_build_object('owner',k(1),'account',k(${account}),'currency','EUR','category',k(${cat}),
     'version',1,'type','expense','amount','1','date',current_date,'description',null))`
+const income = owner + `select public.create_transaction(k(960),
+  jsonb_build_object('owner',k(1),'account',k(950),'currency','EUR','category',k(30),
+    'version',1,'type','income','amount','3','date',current_date,'description',null))`
+// Both quotes value 15 USD at 13.50 EUR. Only the applicable quote ID changes.
+const replaceQuote = owner + `select public.add_manual_rate(k(962),
+  jsonb_build_object('currency','USD','date',current_date,'value','0.900002'))`
 const resolveExpense = (key:number) => owner + `select public.resolve_transaction(k(${key}),jsonb_build_object('owner',k(1)))`
 const transfer = (key:number,from=800,to=801,fee='1',cat=31) => owner + `select public.create_transaction(k(${key}),
   jsonb_build_object('owner',k(1),'type','transfer','account',k(${from}),'toAccount',k(${to}),
@@ -44,7 +50,22 @@ const attach = (parent:number) => `insert into transactions(user_id,type,from_ac
   values(k(1),'expense',k(10),1,1,k(31),'complete','manual','2026-01-10',k(${parent}))`
 const principal = (id:number) =>
   `insert into debt_payments(user_id,debt_id,principal_transaction_id) values(k(1),k(70),k(${id}))`
+function reconcile(key:number,id:number) {
+  return owner + `select public.create_transaction(k(${key}),p || jsonb_build_object('preview',public.preview_reconciliation(p)))
+    from (select jsonb_build_object('owner',k(1),'type','adjustment','account',k(${id}),'date',current_date,
+      'actual','15','expected',public.read_accounts(k(${id}))#>'{0,snapshot}') p) input`
+}
 const raceCases: Race[] = [
+  ['two reconciliations',reconcile(910,900),reconcile(911,900),'P0001:stale_preview'],
+  ['movement before preview confirmation',recordExpense(912,901),reconcile(913,901),'P0001:stale_preview'],
+  ['reconciliation before recovery',reconcile(914,902),resolveExpense(914),'ok'],
+  ['recovery before reconciliation',resolveExpense(915),reconcile(915,903),'P0001:payload_conflict'],
+  ['adjustment replay',reconcile(916,904),reconcile(916,904),'ok'],
+  ['archive before reconciliation',change(905),reconcile(917,905),'P0001:stale_account'],
+  ['income before reconciliation',income,reconcile(970,950),'P0001:stale_preview'],
+  ['transfer and fee before reconciliation',transfer(961,951,952),reconcile(971,951),'P0001:stale_preview'],
+  ['rename before reconciliation',change(953,'{"name":"Renamed"}'),reconcile(972,953),'P0001:stale_account'],
+  ['new applicable quote before reconciliation',replaceQuote,reconcile(973,954),'P0001:stale_preview'],
   ['fee before debt',attach(830),principal(830),'23514:fee_in_payment'],
   ['debt before fee',principal(831),attach(831),'23514:invalid_fee_pair'],
   ['stale debt snapshot',attach(832),'set transaction isolation level repeatable read; select count(*) from transactions; '+principal(832),'25000'],
@@ -171,6 +192,13 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank','EUR' from generate_series(510,511) i;
     insert into accounts(id,user_id,name,type,currency_code)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank','EUR' from generate_series(800,803) i;
+    insert into accounts(id,user_id,name,type,currency_code)
+    select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank','EUR' from generate_series(900,905) i;
+    insert into accounts(id,user_id,name,type,currency_code)
+    select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank',
+      case when i=954 then 'USD' else 'EUR' end from generate_series(950,954) i;
+    insert into exchange_rates(currency_code,rate_date,rate_to_eur,source)
+    values('USD',current_date-1,0.900001,'manual');
     insert into categories(id,user_id,name,type)
     values(md5('dev008-test-804')::uuid,md5('dev008-test-1')::uuid,'Test','expense');
     insert into categories(id,user_id,name,type)
@@ -203,6 +231,22 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     transfer_row transactions;
     fee_row transactions;
   begin
+    if exists(select from operation_requests where idempotency_key in
+      (select md5('dev008-test-'||i)::uuid from generate_series(970,973) i))
+      or exists(select from transactions t join generate_series(950,954) i
+        on md5('dev008-test-'||i)::uuid in (t.from_account_id,t.to_account_id) where t.type='adjustment')
+      then raise exception 'PF_TEST_stale_reconciliation_write'; end if;
+    if not exists(select from transactions where type='income' and to_amount=3 and to_account_id=md5('dev008-test-950')::uuid)
+      or not exists(select from transactions t join transactions f on f.parent_transaction_id=t.id
+        where t.type='transfer' and t.from_account_id=md5('dev008-test-951')::uuid and t.from_amount=5
+          and t.to_account_id=md5('dev008-test-952')::uuid and t.to_amount=5
+          and f.type='expense' and f.from_account_id=t.from_account_id and f.from_amount=1)
+      or not exists(select from accounts where id=md5('dev008-test-953')::uuid and name='Renamed')
+      or (pf_internal.fx_rate('USD',current_date)).rate_to_eur is distinct from 0.900002
+      then raise exception 'PF_TEST_reconciliation_winners'; end if;
+    if (select count(*) from transactions where type='adjustment' and to_amount=15 and to_account_id in
+      (select md5('dev008-test-'||i)::uuid from generate_series(900,905) i))<>3
+      then raise exception 'PF_TEST_reconciliation_races'; end if;
     for n in 810..819 loop
       select * into request_row from operation_requests where user_id=md5('dev008-test-1')::uuid
         and idempotency_key=md5('dev008-test-'||n)::uuid;

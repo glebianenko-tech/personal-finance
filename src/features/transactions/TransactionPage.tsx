@@ -8,11 +8,11 @@ import { readCategories } from '@/features/categories/api'
 import { categoryTree, type Category, type Kind } from '@/features/categories/model'
 import { overview } from '@/features/fx/api'
 import { displayDate, formatDateInput, parseDate, today } from '@/lib/dateTime'
-import { netChange, positiveAmount, transact, type Entry, type Receipt } from './api'
+import { netChange, positiveAmount, type AdjustmentReceipt, type Entry, type Receipt } from './api'
+import { synchronizeRequest } from './pending'
+import { AdjustmentStatus } from './AdjustmentStatus'
 
 const choices = new WeakMap<object,Pick<Entry,'account'|'type'> & { toAccount:string }>()
-type Pending = { key:string; entry:Entry; rejection?:string }
-const pending = new WeakMap<object,Pending>()
 const messages:Record<string,string> = {
   stale_account:'Счёт недоступен или изменилась валюта. Выберите счёт заново.',
   stale_category:'Категория изменилась. Выберите её заново.',
@@ -38,7 +38,6 @@ export default function TransactionPage() {
   const { actions } = useAuth()
   const scope = actions.sessionScope()
   const owner = actions.ownerId()
-  const storage = 'pf.pending.'+owner
   const [type,setType] = useState<Kind|'transfer'>(choices.get(scope)?.type ?? 'expense')
   const [account,setAccount] = useState(choices.get(scope)?.account ?? '')
   const [toAccount,setToAccount] = useState(choices.get(scope)?.toAccount ?? '')
@@ -52,7 +51,7 @@ export default function TransactionPage() {
   const [description,setDescription] = useState('')
   const [errors,setErrors] = useState<Record<string,string>>({})
   const [lists,setLists] = useState<Lists>()
-  const [receipt,setReceipt] = useState<Receipt>()
+  const [receipt,setReceipt] = useState<Receipt|AdjustmentReceipt>()
   const [message,setMessage] = useState('')
   const [phase,setPhase] = useState<'loading'|'ready'|'saving'|'retry'|'failed'>('loading')
   const active = useRef(0)
@@ -97,54 +96,33 @@ export default function TransactionPage() {
     setReceipt(undefined)
     let refreshDraft = false
     try {
-      let key = sessionStorage.getItem(storage)
-      refreshDraft = !entry && !key
-      if (entry && !key) {
-        key = crypto.randomUUID()
-        sessionStorage.setItem(storage,key)
-        pending.set(scope,{ key,entry })
+      const response = await synchronizeRequest(scope,owner,live,entry,canRetry)
+      if (!live() || response.state==='cancelled') return
+      if (response.state==='expired') return void actions.verify()
+      if (response.state==='retry') {
+        setCanRetry(response.canRetry)
+        setPhase('retry')
+        return
       }
-      if (key) {
-        const context = pending.get(scope)
-        const command = context?.key===key ? context : undefined
-        // Only an explicit retry of an unanswered write may resend its payload.
-        const write = !!command && !command.rejection && (!!entry || canRetry)
-        let result = await transact(key,owner,command?.entry,!write)
-        if (!live()) return
-        if (write && command && typeof result==='string' && result!=='expired' && result!=='unknown') {
-          // A rejected retry says nothing about an earlier delivery of the same key.
-          command.rejection=Object.hasOwn(messages,result) ? result : 'not_saved'
-          if (result!=='invalid_receipt') {
-            result = await transact(key,owner,command.entry,true)
-            if (!live()) return
-          }
+      refreshDraft = response.state==='empty'
+      if (response.state==='rejected') {
+        const rejection = response.reason
+        setMessage(Object.hasOwn(messages,rejection) ? messages[rejection]! : messages.not_saved!)
+        if (!response.entry || response.entry.type==='transfer' || rejection==='stale_account') invalidateDraft()
+        else if (rejection==='stale_category') {
+          setCategory('')
+          setConfirmation('required')
         }
-        if (result==='expired') return void actions.verify()
-        if (typeof result==='string') {
-          setCanRetry(write && !command?.rejection && result==='unknown')
-          setPhase('retry')
-          return
-        }
-        if (sessionStorage.getItem(storage)!==key) throw new Error('request_changed')
-        sessionStorage.removeItem(storage)
-        pending.delete(scope)
-        if (result===null) {
-          const rejection = command?.rejection ?? 'not_saved'
-          setMessage(messages[rejection]!)
-          // A new command must never inherit amounts under refreshed metadata.
-          if (!command || command.entry.type==='transfer' || rejection==='stale_account') invalidateDraft()
-          else if (rejection==='stale_category') {
-            setCategory('')
-            setConfirmation('required')
-          }
-        } else {
+      } else if (response.state==='confirmed') {
+        const result = response.receipt
+        setReceipt(result)
+        if (result.type!=='adjustment') {
           setConfirmation('none')
           const destination = result.type==='transfer' ? result.toAccount : ''
           choices.set(scope,{ account:result.account,type:result.type,toAccount:destination })
           setToAccount(destination)
           setToAmount('')
           clearFee()
-          setReceipt(result)
           setAccount(result.account)
           setType(result.type)
           setAmount('')
@@ -183,7 +161,10 @@ export default function TransactionPage() {
   }
 
   useEffect(() => {
-    void synchronize()
+    const id = active.current
+    queueMicrotask(() => {
+      if (active.current===id) void synchronize()
+    })
     return () => { active.current++ }
   },[scope])
 
@@ -231,7 +212,7 @@ export default function TransactionPage() {
 
   return <section className="grid min-w-0 gap-4 wrap-anywhere">
     <h1 className="text-xl font-semibold">Внести операцию</h1>
-    {receipt && <Card role="status" className="gap-1 p-4">
+    {receipt?.type==='adjustment' ? <AdjustmentStatus receipt={receipt}/> : receipt && <Card role="status" className="gap-1 p-4">
       <strong>Операция сохранена</strong>
       {receipt.type==='transfer' ? <>
         <p>{savedAccount?.snapshot.name} {money(receipt.amount,receipt.currency)} → {lists?.accounts.find(a => a.id===receipt.toAccount)?.snapshot.name} {money(receipt.toAmount,receipt.toCurrency)}</p>

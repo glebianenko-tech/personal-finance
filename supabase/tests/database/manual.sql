@@ -88,7 +88,7 @@ begin
     then raise exception 'PF_TEST_manual_audit'; end if;
 
   -- Advance only the clock expression in the actual balance query, in this rolled-back fixture.
-  execute replace(pg_get_functiondef('public.read_accounts(uuid)'::regprocedure),
+  execute replace(pg_get_functiondef('pf_internal.accounts_at(uuid,date)'::regprocedure),
     'statement_timestamp()', '(statement_timestamp() + interval ''1 day'')');
   if public.read_accounts(pg_temp.k(18))#>>'{0,balance}' is distinct from '4.50'
     then raise exception 'PF_TEST_next_day'; end if;

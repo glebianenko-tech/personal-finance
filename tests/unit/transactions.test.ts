@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { netChange, positiveAmount, validReceipt, type Entry } from '@/features/transactions/api'
+import { netChange, positiveAmount, validAdjustment, validReceipt, type Entry } from '@/features/transactions/api'
 
 const source = '10000000-0000-4000-8000-000000000001'
 const destination = '10000000-0000-4000-8000-000000000002'
@@ -66,4 +66,17 @@ it('validates both sides and the optional fee during recovery',() => {
     { fee:undefined },{ fee:{ ...fee,id:transferId } },{ fee:{ ...fee,account:feeId } },{ fee:{ ...fee,amount:3 } }]) {
     expect(validReceipt({ ...saved,...patch })).toBe(false)
   }
+})
+
+it('checks signed reconciliation receipts beyond safe integer precision and rejects false zero results',() => {
+  const preview = { today:'2026-03-01',revision:'a'.repeat(64),balance:'9999999999999999.99',difference:'-0.01',eur:'0.01' }
+  const r = { type:'adjustment',account:source,currency:'EUR',date:'2026-02-28',manual_transaction:'saved',
+    id:transferId,actual:'9999999999999999.98',preview }
+  expect(validAdjustment(r)).toBe(true)
+  for (const patch of [{ id:null },{ date:'2026-03-02' },{ actual:1 },{ actual:'9999999999999999.97' },
+    { preview:{ ...preview,difference:'0.01' } },{ preview:{ ...preview,eur:null } },{ preview:{ ...preview,revision:'' } },
+    { manual_transaction:'unchanged' },{ extra:true }]) expect(validAdjustment({ ...r,...patch })).toBe(false)
+  const zero = { ...r,actual:preview.balance,preview:{ ...preview,difference:'0.00',eur:'0.00' } }
+  expect(validAdjustment(zero)).toBe(false)
+  expect(validAdjustment({ ...zero,id:null,manual_transaction:'unchanged' })).toBe(true)
 })

@@ -109,6 +109,7 @@ function verify() {
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('categories') + '\nrollback;')
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('manual') + '\nrollback;')
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('transfers') + '\nrollback;')
+  sql('begin;\n' + testFile('fixtures') + '\n' + testFile('reconciliation') + '\nrollback;')
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
       show transaction_isolation;
@@ -131,7 +132,7 @@ function resetTestOnly() {
 }
 
 function upgradeFx(target: string, deferred: string[]) {
-  if (project !== test || command !== 'fx' || deferred.length !== 6) throw new Error('PF_TEST_upgrade_target')
+  if (project !== test || command !== 'fx' || deferred.length !== 7) throw new Error('PF_TEST_upgrade_target')
   assertTarget()
   assertEmpty()
   sql(testFile('fixtures'))
@@ -172,7 +173,11 @@ function upgradeFx(target: string, deferred: string[]) {
   writeFileSync(join(target,'migrations',guard),readFileSync(join('supabase/migrations',guard)))
   cli('migration','up')
   if (sql(testFile('upgrade-transfer')) !== receipt || legacy() !== prior) throw new Error('PF_TEST_replay_guard')
-  console.log('015 → 016 → 01610 preserved history, audit and replay.')
+  const reconciliation = deferred[6]!
+  writeFileSync(join(target,'migrations',reconciliation),readFileSync(join('supabase/migrations',reconciliation)))
+  cli('migration','up')
+  if (sql(testFile('upgrade-transfer')) !== receipt || legacy() !== prior) throw new Error('PF_TEST_replay_reconciliation')
+  console.log('015 → 016 → 01610 → 017 preserved history, audit and replay.')
   resetTestOnly()
 }
 
@@ -210,7 +215,7 @@ async function isolated() {
     }
   }
   writeFileSync(join(target,'config.jsonc'),command === 'fx' ? setupFx(target,isolatedConfig) : isolatedConfig)
-  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql') || f.endsWith('_manual_transactions.sql') || f.endsWith('_transfers.sql') || f.endsWith('_fee_snapshot.sql')) : []
+  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql') || f.endsWith('_manual_transactions.sql') || f.endsWith('_transfers.sql') || f.endsWith('_fee_snapshot.sql') || f.endsWith('_reconciliation.sql')) : []
   for (const f of migrations) {
     if (!deferred.includes(f)) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
   }

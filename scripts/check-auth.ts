@@ -24,7 +24,20 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
     if (mode === 'browser') {
       phase = 'браузер'
       await setup('create')
-      await browserCheck(auth.key, login, initial)
+      const adjustmentKey = await browserCheck(auth.key, login, initial)
+      // Correlate the browser request with the only adjustment in this isolated database.
+      phase = 'VER-017-03'
+      check(sql(`select r.idempotency_key from operation_requests r
+        join transactions t on t.user_id=r.user_id and t.id::text=r.result->>'id'
+        join audit_log a on a.user_id=r.user_id and a.request_id=r.id and a.entity_id=t.id
+        where r.result->>'manual_transaction'='saved' and r.result->>'type'='adjustment'
+          and r.completed_at is not null and t.type='adjustment' and t.from_amount=2.25
+          and t.deleted_at is null and a.entity_type='transactions' and a.action='create'
+          and a.new_data->>'id'=t.id::text and a.new_data->>'type'='adjustment'
+          and (select count(*) from transactions where type='adjustment')=1
+          and (select count(*) from audit_log where entity_type='transactions'
+            and entity_id=t.id and action='create')=1`) === adjustmentKey)
+      console.log('VER-017-03 passed: one browser write, one adjustment, one creation audit for the same request.')
       return
     }
     phase = 'блокировка'

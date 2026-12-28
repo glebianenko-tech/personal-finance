@@ -599,3 +599,86 @@ for (const outcome of ['stale_account','stale_category','invalid_receipt','inval
     expect(new Set(writes).size).toBe(writes.length)
   })
 }
+
+test('historical reconciliation requires a fresh confirmation and recovers in Transactions',async ({page}) => {
+  await page.setViewportSize({ width:320,height:780 })
+  let reads = 0
+  const keys:string[] = []
+  const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+  const preview = { today:'2026-12-01',revision:'b'.repeat(64),difference:'-40.00',balance:'1240.00',eur:null }
+  const refreshed = { ...preview,revision:'a'.repeat(64),balance:'1250.00',difference:'-50.00' }
+  await page.route('**/rpc/preview_reconciliation*',route => {
+    const { payload } = route.request().postDataJSON()
+    expect(payload.date).toBe('2026-01-02')
+    return route.fulfill({ json:payload.actual==='1240' ? { ...preview,difference:'0.00',eur:'0.00' } :
+      ++reads===1 ? preview : refreshed })
+  })
+  await page.route('**/rpc/create_transaction*',route => {
+    const { request_key:key,payload } = route.request().postDataJSON()
+    keys.push(key)
+    expect(payload.preview).toEqual(keys.length===1 ? preview : refreshed)
+    return keys.length===1 ? route.fulfill({ status:400,json:{ code:'P0001',message:'stale_preview' } }) : route.abort()
+  })
+  await page.route('**/rpc/resolve_transaction*',route => {
+    const { request_key:key,payload } = route.request().postDataJSON()
+    expect(payload).toEqual({ owner:'alice' })
+    expect(key).toBe(keys.at(-1))
+    return route.fulfill({ json:keys.length===1 ? { manual_transaction:'not_saved' } :
+      { manual_transaction:'saved',type:'adjustment',account:item.id,currency:'USD',date:'2026-01-02',
+        actual:'1200',id:randomUUID(),preview:refreshed } })
+  })
+  await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+  await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:[] }))
+  await login(page)
+  await page.getByText(item.snapshot.name,{ exact:true }).click()
+  await click('Сверить остаток')
+  await page.locator('#reconcile-date').fill('02012026')
+  await expect(page.getByText(/все последующие остатки/)).toBeVisible()
+  await page.locator('#reconcile-actual').fill('1240')
+  await click('Рассчитать разницу')
+  await expect(page.getByText(/Остатки совпадают/)).toBeVisible()
+  await expect(page.getByText('Подтвердить корректировку')).toHaveCount(0)
+  await page.locator('#reconcile-actual').fill('1200')
+  await click('Рассчитать разницу')
+  await expect(page.getByText('Разница · −40,00 USD')).toBeVisible()
+  expect(keys).toHaveLength(0)
+  await click('Подтвердить корректировку')
+  await expect(page.getByText('Разница · −50,00 USD')).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('подтвердите ещё раз')
+  expect(keys).toHaveLength(1)
+  await click('Подтвердить корректировку')
+  await expect(page.getByText('Повторить сохранение')).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))).toBe(keys[1])
+  await click('Внести')
+  await expect(page.getByText('Корректировка сохранена')).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))).toBeNull()
+  expect(keys).toHaveLength(2)
+  expect(keys[0]).not.toBe(keys[1])
+})
+
+test('Accounts blocks a second write until an unanswered expense resolves',async ({page}) => {
+  const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+  const cat = { id:randomUUID(),type:'expense',parent_id:null,name:'Тест',archived_at:null,version:1 }
+  await page.route('**/rpc/initialize_categories*',route => route.fulfill({ json:{ initialized:true } }))
+  await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:[cat] }))
+  await page.route('**/rpc/create_transaction*',route => route.abort())
+  let lookups=0
+  await page.route('**/rpc/resolve_transaction*',route => ++lookups===1 ?
+    route.fulfill({ status:400,json:{ code:'P0001',message:'not_saved' } }) :
+    route.fulfill({ json:{ manual_transaction:'not_saved' } }))
+  await login(page)
+  await click('Внести')
+  await page.locator('#entry-account').selectOption(item.id)
+  await page.locator('#entry-category').selectOption(cat.id)
+  await page.locator('#entry-amount').fill('10')
+  await click('Сохранить')
+  await expect(page.getByText('Повторить сохранение')).toBeVisible()
+  await click('Счета')
+  await expect(page.getByText('Проверить результат')).toBeVisible()
+  await expect(page.getByText(item.snapshot.name)).toHaveCount(0)
+  await click('Проверить результат')
+  expect(lookups).toBe(2)
+  await click('К списку')
+  await expect(page.getByText(item.snapshot.name,{ exact:true })).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))).toBeNull()
+})
