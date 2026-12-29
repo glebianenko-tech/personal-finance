@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { randomInt, randomUUID } from 'node:crypto'
 import { accountData } from './fx'
+import { simultaneousAttempts } from './pin-lockout'
 
 function code() {
   return '0' + String(randomInt(1000)).padStart(3, '0')
@@ -71,6 +72,19 @@ test('mobile entry, confirmation, leading zero, local-only check and lock on rel
 })
 
 test('shared persistent counter, simultaneous fourth and fifth attempts close all tabs', async ({ page, context }) => {
+  const marker = 'История тестовой операции'
+  const row = { id:randomUUID(),type:'adjustment',date:'2026-01-01',time:'2026-01-01T10:00:00.123456Z',
+    description:marker,deleted:false,parent:null,category:null,incoming:null,
+    outgoing:{name:'Тест',currency:'EUR',amount:'1.0000',eur:'1.00'} }
+  await context.route('**/rest/v1/accounts?*',r => r.fulfill({ json:[] }))
+  await context.route('**/rest/v1/categories?*',r => r.fulfill({ json:[] }))
+  await context.route('**/rpc/read_history*',r => r.fulfill({ json:{rows:[row],more:false} }))
+  let logouts=0
+  let lateReads=0
+  context.on('request',req => {
+    if (req.url().includes('/auth/v1/logout')) logouts++
+    if (logouts && req.url().includes('/rpc/read_history')) lateReads++
+  })
   const pin = code()
   await start(page, pin)
   const second = await context.newPage()
@@ -87,13 +101,59 @@ test('shared persistent counter, simultaneous fourth and fifth attempts close al
   await submit(second, wrong())
   await expect(second.getByRole('alert')).toContainText('2')
   await expect(third.getByRole('alert')).toContainText('2')
-  await Promise.all([submit(second, wrong()), submit(third, wrong())])
-  for (const tab of [page, second, third]) {
+  await page.getByRole('button',{name:'История'}).click()
+  await expect(page.getByText(marker)).toBeVisible()
+  const tabs = [page,second,third]
+  for (const tab of tabs) await tab.evaluate(() => {
+    document.addEventListener('submit',() => {
+      if (document.querySelector<HTMLInputElement>('#pin')?.value.length!==4) return
+      sessionStorage.setItem('test-submits',String(Number(sessionStorage.getItem('test-submits'))+1))
+    },true)
+  })
+  try {
+    await simultaneousAttempts(page,[second,third],wrong())
+    await Promise.all(tabs.map(tab => expect(tab.locator('#login')).toBeVisible()))
+  } finally {
+    const states = await Promise.all(tabs.map(tab => tab.evaluate(() => ({
+      submits:Number(sessionStorage.getItem('test-submits')),
+      login:!!document.querySelector('#login'),private:!!document.querySelector('nav'),
+      pin:!!document.querySelector('#pin'),remaining:document.querySelector('[role=alert]')?.textContent?.match(/[0-4]/)?.[0],
+    }))))
+    console.log('AR-018-07',JSON.stringify({states,logouts,lateReads}))
+  }
+  for (const tab of tabs) {
     await expect(tab.locator('#login')).toBeVisible()
+    await expect(tab.getByText(marker)).toHaveCount(0)
+    await expect(tab.getByRole('navigation')).toHaveCount(0)
     await tab.reload()
     await expect(tab.locator('#login')).toBeVisible()
     await expect(tab.getByText(owner)).toHaveCount(0)
   }
+  expect(logouts).toBe(1)
+  expect(lateReads).toBe(0)
+})
+
+test('a remote attempt between fill and click clears the draft without consuming a fifth attempt',async ({page,context}) => {
+  await start(page,code())
+  const second=await context.newPage()
+  const third=await context.newPage()
+  for (const tab of [second,third]) {
+    await tab.goto('/')
+    await expect(tab.getByText(locked)).toBeVisible()
+  }
+  for (const left of [4,3,2]) {
+    await submit(second,wrong())
+    for (const tab of [second,third]) await expect(tab.getByRole('alert')).toContainText(String(left))
+  }
+  await third.locator('#pin').fill(wrong())
+  await submit(second,wrong())
+  await expect(third.getByRole('alert')).toContainText('1')
+  await expect(third.locator('#pin')).toHaveValue('')
+  await third.getByText('Продолжить',{exact:true}).click()
+  await expect(third.getByText('Введите ровно четыре цифры')).toBeVisible()
+  await expect(page.getByText(owner)).toBeVisible()
+  await submit(third,wrong())
+  for (const tab of [page,second,third]) await expect(tab.locator('#login')).toBeVisible()
 })
 
 test('correct PIN resets attempts only, other tab stays locked, forged unlock has no effect', async ({ page, context }) => {

@@ -2,6 +2,7 @@ import { randomInt } from 'node:crypto'
 import { chromium, type Page } from '@playwright/test'
 import { createServer } from 'vite'
 import { localOrigin } from '../src/lib/supabase/config.ts'
+import { simultaneousAttempts } from '../tests/e2e/pin-lockout.ts'
 
 export async function browserCheck(key: string, login: string, password: string) {
   const server = await createServer({
@@ -217,6 +218,13 @@ export async function browserCheck(key: string, login: string, password: string)
     await page.getByText('Комиссия · 1,00 USD · Locked fixture').waitFor()
     await page.getByText('Остаток · EUR fixture · −10,00 €').waitFor()
     if (!recovered) throw new Error()
+    await click('История')
+    const transfer = page.getByRole('listitem').filter({ hasText:'Перевод' }).filter({ hasText:'EUR fixture' })
+    await transfer.getByText('EUR fixture · −10,00 €',{ exact:true }).waitFor()
+    await transfer.getByText(/Locked fixture · \+12,00 USD/).waitFor()
+    await page.getByRole('listitem').filter({ hasText:'Комиссия за перевод' })
+      .getByText(/Locked fixture · −1,00 USD/).waitFor()
+    console.log('History shows both transfer sides and a separate linked fee.')
     await click('Счета')
     await page.getByText('−1 223,61 USD',{ exact:true }).waitFor()
     console.log('Recovered exchange and fee exactly once after PIN.')
@@ -318,6 +326,52 @@ export async function browserCheck(key: string, login: string, password: string)
     await first.goBack()
     await first.locator('#login').waitFor()
     console.log('Штатный выход и возврат назад проверены.')
+
+    // Exercise real session revocation with the same in-memory credential before and after lockout.
+    const isolated = await browser.newContext()
+    isolated.setDefaultTimeout(10000)
+    const history = await isolated.newPage()
+    await history.goto(origin)
+    await history.locator('#login').fill(login)
+    await history.locator('#password').fill(password)
+    await history.getByText('Войти',{exact:true}).click()
+    await history.locator('#pin').fill(pin)
+    await history.locator('#confirmation').fill(pin)
+    await history.getByText('Установить PIN').click()
+    await history.getByText('Вы вошли в приложение').waitFor()
+    const locked = [await isolated.newPage(),await isolated.newPage()]
+    for (const tab of locked) {
+      await tab.goto(origin)
+      await tab.locator('#pin').waitFor()
+    }
+    const wrong = '9'+pin.slice(1)
+    for (const left of [4,3,2]) {
+      await locked[0]!.locator('#pin').fill(wrong)
+      await locked[0]!.getByText('Продолжить',{exact:true}).click()
+      await Promise.all(locked.map(tab => tab.getByRole('alert').filter({ hasText:String(left) }).waitFor()))
+    }
+    await history.getByRole('button',{name:'История'}).click()
+    await history.getByText('Комиссия за перевод',{exact:true}).first().waitFor()
+    const token = await history.evaluate(() => JSON.parse(localStorage.getItem('personal-finance.auth.v1')!).access_token)
+    const probe = () => fetch(localOrigin+'/rest/v1/rpc/read_history',{
+      method:'POST',redirect:'error',headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:'{}',signal:AbortSignal.timeout(8000),
+    })
+    const allowed = await probe()
+    if (!allowed.ok || !(await allowed.json()).rows?.length) throw new Error()
+    await simultaneousAttempts(history,locked,wrong)
+    for (const tab of [history,...locked]) {
+      await tab.locator('#login').waitFor()
+      await checkHidden(tab)
+      if (await tab.locator('nav,li').count()) throw new Error()
+      await tab.reload()
+      await tab.locator('#login').waitFor()
+      await checkHidden(tab)
+    }
+    const denied = await probe()
+    const rejection = await denied.json()
+    if (denied.status!==403 || rejection.code!=='42501' || 'rows' in rejection) throw new Error()
+    console.log('AR-018-07: three tabs hidden after lockout and reload, history 200 with rows then 403/42501.')
     return manualKey
   } catch (error) {
     const line = error instanceof Error && error.stack?.match(/check-browser\.ts:(\d+)/)?.[1]

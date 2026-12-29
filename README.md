@@ -4,6 +4,8 @@
 
 ## Состояние проекта
 
+**DEV-018 — Independent re-review PASS. Product Owner accepted all three local UAT scenarios on 29 December 2026.** Read-only transaction history, search and filters. [Implementation evidence](docs/24_DEV-018_History.md) · [Acceptance record](docs/25_DEV-018_UAT.md). Integration pending. Integrated progress and Production gates remain unchanged.
+
 **DEV-017 — Done.** Account balances and reconciliation integrated. Progress **17/48 (35.42%)**. Additional costs €0. Independent Architecture Review passed. The Product Owner waived manual UAT for integration only. **Manual financial UAT remains mandatory before Production.** [Decision, CI and release gate](docs/23_DEV-017_UAT.md) · [Implementation and Russian exercises](docs/22_DEV-017_Reconciliation.md).
 
 **Backlog · UX-017-01 — Consistent Back navigation.** Open, non-blocking. Standardize “Назад” on nested screens, preserve context and pending request recovery, and avoid accidental submission. Scheduling remains open.

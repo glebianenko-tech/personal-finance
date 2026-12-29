@@ -656,6 +656,145 @@ test('historical reconciliation requires a fresh confirmation and recovers in Tr
   expect(keys[0]).not.toBe(keys[1])
 })
 
+test('history aborts late requests on navigation and logout',async ({page}) => {
+  await page.route('**/rest/v1/accounts?*',route => route.fulfill({ json:[] }))
+  await page.route('**/rest/v1/categories?*',route => route.fulfill({ json:[] }))
+  await page.addInitScript(() => {
+    const fetch = window.fetch
+    window.fetch = (input,init) => {
+      if (String(input).includes('/rpc/read_history')) {
+        sessionStorage.setItem('test-aborted','waiting')
+        return new Promise((_,reject) => init?.signal?.addEventListener('abort',() => {
+          sessionStorage.setItem('test-aborted','yes')
+          reject(new DOMException('Aborted','AbortError'))
+        }))
+      }
+      return fetch(input,init)
+    }
+  })
+  await login(page)
+  for (const target of ['Счета','Выйти']) {
+    await page.evaluate(() => sessionStorage.removeItem('test-aborted'))
+    await page.getByRole('button',{name:'История'}).click()
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-aborted'))).toBe('waiting')
+    await page.getByRole('button',{name:target,exact:true}).click()
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-aborted'))).toBe('yes')
+  }
+  await expect(page.locator('#login')).toBeVisible()
+})
+
+test('history rejects an invalid initial page and renders signed sides after retry',async ({page}) => {
+  const outgoing = {name:'Источник',currency:'USD',amount:'2.0000',eur:null}
+  const incoming = {name:'Получатель',currency:'RUB',amount:'3.0000',eur:'0.00'}
+  const rows = [
+    {type:'opening',incoming},{type:'opening',outgoing},
+    {type:'adjustment',incoming},{type:'adjustment',outgoing},
+    {type:'asset_sale',incoming},{type:'transfer',incoming,outgoing},
+    {type:'transfer',incoming:{...incoming,eur:null},outgoing},
+  ].map((item,i) => ({id:randomUUID(),date:'2026-01-01',time:'2026-01-01T10:00:00.00000'+(9-i)+'Z',
+    category:null,description:null,parent:null,deleted:i===6,incoming:null,outgoing:null,...item}))
+  let valid=false
+  await page.route('**/rest/v1/accounts?*',r => r.fulfill({ json:[] }))
+  await page.route('**/rest/v1/categories?*',r => r.fulfill({ json:[] }))
+  await page.route('**/rpc/read_history*',r => r.fulfill({ json:{more:false,
+    rows:valid ? rows.filter(row => !row.deleted || r.request().postDataJSON().deletion==='all') : [rows[0],null]} }))
+  await login(page)
+  await page.getByRole('button',{name:'История'}).click()
+  await expect(page.getByRole('alert')).toContainText('проверить данные истории')
+  const items = page.getByRole('listitem')
+  await expect(items).toHaveCount(0)
+  valid=true
+  await page.getByRole('button',{name:'Повторить',exact:true}).click()
+  await expect(items).toHaveCount(6)
+  for (const [index,label] of ['Начальный остаток','Корректировка'].entries()) {
+    await expect(items.nth(index*2)).toContainText(label)
+    await expect(items.nth(index*2)).toContainText('+3,00 RUB · 0,00 €')
+    await expect(items.nth(index*2+1)).toContainText(label)
+    await expect(items.nth(index*2+1)).toContainText('−2,00 USD · нет курса')
+  }
+  await expect(items.nth(4)).toContainText('Продажа имущества')
+  await expect(items.nth(5)).toContainText('−2,00 USD · нет курса')
+  await expect(items.nth(5)).toContainText('+3,00 RUB · 0,00 €')
+  await page.getByLabel('Статус').selectOption('all')
+  await page.getByRole('button',{name:'Применить'}).click()
+  await expect(items).toHaveCount(7)
+  await expect(items.last()).toContainText('Удалена')
+  await expect(items.last().getByText(/нет курса/)).toHaveCount(2)
+})
+
+test('history keeps exact cursors, archived filters and pending writes isolated',async ({page}) => {
+  await page.setViewportSize({ width:320,height:800 })
+  const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
+  const archived = { id:randomUUID(),name:'Тест',archived_at:'2026-01-01' }
+  const category = { ...archived,id:randomUUID(),type:'expense' }
+  await page.route('**/rest/v1/accounts?*',route => route.fulfill({ json:[{ ...archived,currency_code:'USD' }] }))
+  const first = Array.from({length:500},(_,i) => ({...category,name:'Категория '+i,id:String(i).padStart(3,'0')}))
+  const pages = new Set<string>()
+  await page.route('**/rest/v1/categories?*',route => {
+    const params = new URL(route.request().url()).searchParams
+    pages.add([params.get('limit'),params.get('id'),params.get('user_id')].join('/'))
+    return route.fulfill({ json:params.has('id') ? [category] : [...first,category] })
+  })
+  const calls:unknown[] = []
+  const row = { date:'2026-01-01',time:'2026-01-01T10:00:00.123456Z',type:'expense',deleted:false,
+    category:'Тест',description:null,incoming:null,parent:null,
+    outgoing:{ name:'Тест',currency:'USD',amount:'9999999999999999.9900',eur:null } }
+  const rows = Array.from({length:50},() => ({ ...row,id:randomUUID() })).sort((a,b) => a.id>b.id ? -1 : 1)
+  const last = { ...row,id:randomUUID(),time:'2026-01-01T10:00:00.123455Z',description:'Последняя' }
+  let corrupt=true
+  await page.route('**/rpc/read_history*',route => {
+    const body = route.request().postDataJSON()
+    calls.push(body)
+    if (body.cursor_id && corrupt) {
+      corrupt=false
+      return route.fulfill({ json:{ rows:[last,{ ...last,id:randomUUID(),outgoing:null }],more:false } })
+    }
+    return route.fulfill({ json:body.search_text ? { rows:[],more:false } : body.cursor_id ?
+      { rows:[last],more:false } : { rows,more:true } })
+  })
+  await login(page)
+  await page.evaluate(() => sessionStorage.setItem('pf.pending.alice','pending'))
+  const other:string[] = []
+  page.on('request',req => {
+    if (req.url().includes('/rpc/') && !req.url().includes('/rpc/read_history')) other.push(req.url())
+  })
+  await click('История')
+  await expect(page.getByRole('listitem')).toHaveCount(50)
+  await expect(page.getByRole('listitem').first()).toContainText('−9 999 999 999 999 999,99 USD · нет курса')
+  await expect(page.getByText(/Есть операция без подтверждения/)).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await click('Показать ещё')
+  await expect(page.getByRole('alert')).toContainText('проверить данные истории')
+  await expect(page.getByRole('listitem')).toHaveCount(50)
+  await expect(page.getByText('Последняя')).toHaveCount(0)
+  const retryCursor = calls.at(-1)
+  await click('Повторить')
+  await expect(page.getByText('Последняя')).toBeVisible()
+  await expect(page.getByRole('listitem')).toHaveCount(51)
+  expect(calls.at(-1)).toEqual(retryCursor)
+  expect(calls.at(-1)).toEqual({ deletion:'active',cursor_time:row.time,cursor_date:row.date,cursor_id:rows[49]!.id })
+  await page.getByLabel('Поиск по описанию').fill('%_')
+  await page.getByLabel('Дата с').fill('01012026')
+  await page.getByLabel('Дата по').fill('31122025')
+  await expect(page.getByRole('button',{name:'Применить'})).toBeDisabled()
+  await page.getByLabel('Дата по').fill('01.01.2026')
+  await page.getByRole('combobox',{ name:'Счёт' }).selectOption({ label:'Тест · USD (архив)' })
+  await click('Загрузить ещё · категории')
+  await page.getByRole('combobox',{ name:'Категория' }).selectOption({ label:'Тест · Расход (архив)' })
+  expect([...pages]).toEqual(['501//eq.alice','501/gt.499/eq.alice'])
+  await page.getByLabel('Тип операции').selectOption('expense')
+  await page.getByLabel('Статус').selectOption('deleted')
+  await click('Применить')
+  await expect(page.getByText('Нет подходящих операций')).toBeVisible()
+  expect(calls.at(-1)).toEqual({ search_text:'%_',account_filter:archived.id,category_filter:category.id,
+    start_date:row.date,end_date:row.date,kind:'expense',deletion:'deleted' })
+  await click('Сбросить фильтры')
+  await expect(page.getByRole('listitem')).toHaveCount(50)
+  expect(calls.at(-1)).toEqual({ deletion:'active' })
+  expect(other).toEqual([])
+  expect(await page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))).toBe('pending')
+})
+
 test('Accounts blocks a second write until an unanswered expense resolves',async ({page}) => {
   const click = (name:string) => page.getByRole('button',{ name,exact:true }).click()
   const cat = { id:randomUUID(),type:'expense',parent_id:null,name:'Тест',archived_at:null,version:1 }

@@ -110,6 +110,7 @@ function verify() {
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('manual') + '\nrollback;')
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('transfers') + '\nrollback;')
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('reconciliation') + '\nrollback;')
+  checkHistory()
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
       show transaction_isolation;
@@ -122,6 +123,30 @@ function verify() {
   console.log('Проверены структура, права ролей, положительные и отрицательные сценарии.')
 }
 
+function checkHistory() {
+  // Explain the actual limited scan, since EXPLAIN of the scalar RPC hides it.
+  const source = readFileSync('supabase/migrations/20261228001800_history.sql','utf8')
+  const scan = source.split('with page as materialized (')[1]?.split('limit 51')[0]
+  if (!scan) throw new Error('PF_TEST_history_plan')
+  const statuses = ['active','deleted']
+  const plans = sql(['begin;',testFile('fixtures'),testFile('history'),
+    ...statuses.map(status => 'explain (analyze,buffers,format json) ' + scan
+      .replaceAll('deletion',"'"+status+"'").replaceAll('search_text',"''")
+      .replace(/\b(start_date|end_date|account_filter|category_filter|kind|cursor_date|cursor_time|cursor_id)\b/g,'null')
+      + 'limit 51;'), 'rollback;'].join('\n'))
+  const results = JSON.parse(plans.replace(/\]\s*\[/,','))
+  for (const [i,status] of statuses.entries()) {
+    const plan = results[i].Plan
+    if (plan['Actual Rows']!==51) throw new Error('PF_TEST_history_plan_rows')
+    type Node = { 'Node Type':string; 'Index Name'?:string; Plans?:Node[] }
+    function describe(node:Node):string[] {
+      return [node['Index Name'] ?? node['Node Type'],...(node.Plans ?? []).flatMap(describe)]
+    }
+    const nodes = describe(plan)
+    console.log('History',status,nodes.join(' / '),plan['Shared Hit Blocks'],'hits',results[i]['Execution Time'],'ms')
+  }
+}
+
 function resetTestOnly() {
   if (!rebuild || project !== test || !realpathSync(cwd).startsWith(join(root,'.vite','schema-test-')) ||
       !readFileSync(join(cwd, 'supabase/config.jsonc'),'utf8').includes('"project_id": "' + test + '"') ||
@@ -132,7 +157,7 @@ function resetTestOnly() {
 }
 
 function upgradeFx(target: string, deferred: string[]) {
-  if (project !== test || command !== 'fx' || deferred.length !== 7) throw new Error('PF_TEST_upgrade_target')
+  if (project !== test || command !== 'fx' || deferred.length !== 8) throw new Error('PF_TEST_upgrade_target')
   assertTarget()
   assertEmpty()
   sql(testFile('fixtures'))
@@ -174,6 +199,8 @@ function upgradeFx(target: string, deferred: string[]) {
   cli('migration','up')
   if (sql(testFile('upgrade-transfer')) !== receipt || legacy() !== prior) throw new Error('PF_TEST_replay_guard')
   const reconciliation = deferred[6]!
+  const history = deferred[7]!
+  writeFileSync(join(target,'migrations',history),readFileSync(join('supabase/migrations',history)))
   writeFileSync(join(target,'migrations',reconciliation),readFileSync(join('supabase/migrations',reconciliation)))
   cli('migration','up')
   if (sql(testFile('upgrade-transfer')) !== receipt || legacy() !== prior) throw new Error('PF_TEST_replay_reconciliation')
@@ -215,7 +242,7 @@ async function isolated() {
     }
   }
   writeFileSync(join(target,'config.jsonc'),command === 'fx' ? setupFx(target,isolatedConfig) : isolatedConfig)
-  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql') || f.endsWith('_manual_transactions.sql') || f.endsWith('_transfers.sql') || f.endsWith('_fee_snapshot.sql') || f.endsWith('_reconciliation.sql')) : []
+  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql') || f.endsWith('_manual_transactions.sql') || f.endsWith('_transfers.sql') || f.endsWith('_fee_snapshot.sql') || f.endsWith('_reconciliation.sql') || f.endsWith('_history.sql')) : []
   for (const f of migrations) {
     if (!deferred.includes(f)) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
   }

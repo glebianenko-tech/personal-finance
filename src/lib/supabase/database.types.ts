@@ -529,6 +529,9 @@ isOneToOne: false
 "read_accounts":
 { Args: { "account_id"?: string }; Returns: Json
                            },
+"read_history":
+{ Args: { "account_filter"?: string,"category_filter"?: string,"cursor_date"?: string,"cursor_id"?: string,"cursor_time"?: string,"deletion"?: string,"end_date"?: string,"kind"?: string,"search_text"?: string,"start_date"?: string }; Returns: Json
+                           },
 "read_pending_fx":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },

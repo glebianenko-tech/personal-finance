@@ -50,6 +50,10 @@ export async function checkReads(auth: Local, token: string, owner?: string, sql
     const result = await res.json()
     expect(res.ok && (owner ? Array.isArray(name==='read_pending_fx' ? result : result?.accounts) : result===null),name)
   }
+  const history = await request(auth,actor,'rpc/read_history',{ method:'POST',
+    headers:{ 'Content-Type':'application/json' },body:'{}' })
+  const page = await history.json()
+  expect(owner ? history.ok && Array.isArray(page?.rows) : history.status===403 && page.code==='42501','history_session')
   if (!owner) {
     for (const name of [...categoryActions,'preview_reconciliation','create_transaction','resolve_transaction','add_manual_rate','complete_missing_fx']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
@@ -76,6 +80,10 @@ export async function checkReads(auth: Local, token: string, owner?: string, sql
     if (!owner) {
       expect(rows.length === 0,'leak_' + table)
       continue
+    }
+    if (table==='transactions' && !rows.length) {
+      expect(page.rows.length===0 && page.more===false,'history_empty_owner')
+      console.log('AR-018-08: active owner, empty ledger, empty page.')
     }
     if (!shared.has(table)) expect(rows.every(row => row[ownerField(table)] === owner),'scope_' + table)
     if (['profiles','user_settings','currencies'].includes(table)) {
@@ -138,6 +146,14 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   const snapshot = () => sql(tables.map(t =>
     `select row_to_json(r) from public.${t} r order by ${key(t)};`).join('\n'))
   const before = snapshot()
+  for (const deletion of ['active','deleted','all']) {
+    const history = await request(auth,owner,'rpc/read_history',{
+      method:'POST',headers:{ 'Content-Type':'application/json' },body:JSON.stringify({deletion}),
+    })
+    expect(history.ok && Array.isArray((await history.json()).rows),'history_read')
+    expect(snapshot()===before,'history_mutation')
+  }
+  console.log('AR-018-08: identical snapshots of all '+tables.length+' tables after each history status.')
   const invalid = await request(auth, { role: 'other', token: 'invalid' }, 'profiles')
   expect(invalid.status === 401, 'invalid_token')
   await checkReads(auth, owner.token, a, sql)
@@ -180,8 +196,8 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   await checkGraphql(auth, other, a, graphql)
   console.log(graphql ? 'GraphQL — профили изолированы.' : 'GraphQL отключён. Проверен отказ без данных.')
   for (const actor of actors) {
-    for (const name of actor.role==='service_role' ?
-      [...categoryActions,'preview_reconciliation','create_transaction','resolve_transaction','read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
+    for (const name of actor.role==='anon' ? ['read_history','claim_fx_run','finish_fx_run'] : actor.role==='service_role' ?
+      [...categoryActions,'preview_reconciliation','create_transaction','resolve_transaction','read_history','read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
         body:JSON.stringify(name.startsWith('read_') || name==='initialize_categories' ? {} : name==='preview_reconciliation' ? { payload:{} } : name.endsWith('_run') ?
           { run_id:crypto.randomUUID(),...(name==='finish_fx_run' ? { body:null,failure:'network' } : {}) } :
