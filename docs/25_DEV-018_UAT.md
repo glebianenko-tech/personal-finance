@@ -27,8 +27,25 @@ The first recovery fixture used a deterministic account ID outside the existing 
 
 The repeat used a separate account with a database-generated UUID and a distinct expense description in a fresh session. The runner dropped the reply after the server saved the 2.50 EUR expense. History showed the pending notice and retained the key with zero lookups and zero additional writes. Returning to “Внести” made one lookup with the original key, displayed the receipt and cleared the pending key. SQL confirmed exactly one matching expense, one creation audit and a completed request. The final database check counted one 2.50 EUR debit on the repeat account.
 
-## Boundaries
+## UAT session boundaries
 
-The test browser, server and isolated containers were stopped. The database volume was retained. No commit, push, merge, Preview or Production deployment was made. DEV-019 was not started.
+The test browser, server and isolated containers were stopped. The database volume was retained. No commit, push, merge, Preview or Production deployment took place during UAT. DEV-019 was not started.
 
 This local desktop acceptance does not cover physical iPhone Safari, Android Chrome, installed PWA, full accessibility, remote CI or Production readiness. All [existing registers](../README.md), UX-017-01, RISK-015-01, TD-001, BUG-007-01, TL-008-01, TECH-015-01 and authentication throttling remain in force. The [deferred DEV-017 manual financial UAT](23_DEV-017_UAT.md), restore testing and all pre-Production obligations remain open. Repeat ADR-014 checks before any commit.
+
+## Integration and closure
+
+**29 December 2026 · DEV-018 Done · 18/48 (37.50%) · €0 additional cost.** The Product Owner authorized integration after independent re-review PASS and UAT 3/3. AR-018-01 through AR-018-09 are closed. UAT-03 remains a mixed result. The owner accepted the demonstration and automation verified the 51-row sequence, failure handling and recovery. No independent observation of the final manual click is claimed.
+
+The approved ZIP digest and manifest matched. Replaying its full patch against the approved baseline reproduced all 16 snapshots. The 14 implementation, migration and test files in the Git index matched the reviewed files exactly. Only documentation changed after re-review.
+
+The implementation ADR-014 audit covered all 159 indexed files, the 17-file staged change, paths, subject and public author and committer identities. Manual review resolved the automated findings as test fixtures, precision boundaries, storage identifiers, configuration examples, public references and integrity hashes.
+
+| GitHub Actions push | Revision | Result |
+|---|---|---|
+| [dev-018-transaction-history](https://github.com/glebianenko-tech/personal-finance/actions/runs/52587897883) | [a0c0922](https://github.com/glebianenko-tech/personal-finance/commit/a0c09221a062691438d9fcb2aaac3ae9baacc889) | application and database passed, including cleanup |
+| [main](https://github.com/glebianenko-tech/personal-finance/actions/runs/52589837114) | a0c0922 | application and database passed, including cleanup |
+
+Protected main advanced by fast-forward from `e96491b` to the identical implementation commit. [Ruleset 30070900](https://github.com/glebianenko-tech/personal-finance/rules/30070900) requires both GitHub Actions checks with a current base and linear history. It prohibits deletion and non-fast-forward updates. No bypass actors were configured. No protection changes or deployment were made.
+
+The [multi-tab PIN investigation](24_DEV-018_History.md#ar-018-07--concurrent-pin-lockout) remains tracked. The original uninstrumented timeout has no conclusive attribution. Keep the parallel lockout regression and separate authentication throttling follow-up. RISK-015-01 remains a Production blocker and TD-001 requires reassessment before DEV-020. The UAT session boundaries and outstanding release obligations above still apply.

@@ -1,6 +1,6 @@
 # DEV-018 · Transaction history, search and filters
 
-Reviewed candidate on `dev-018-transaction-history`. The branch started from a clean `main` at `e96491bc170ed8a9fcdf76189f533d2bb851984f`. Scope follows the owner's P-018-01–05 implementation authorization, US-020, US-021 and UI-07, covering the read portion of FR-TRX-009. The first implementation review returned CONDITIONAL PASS. The independent re-review passed AR-018-01 through AR-018-09. The Product Owner accepted the three [local UAT scenarios](25_DEV-018_UAT.md) on 29 December 2026. Integrated progress stays at 17/48 pending integration. Additional cost €0.
+**Integrated on 29 December 2026.** The branch `dev-018-transaction-history` started from a clean `main` at `e96491bc170ed8a9fcdf76189f533d2bb851984f`. Scope follows the owner's P-018-01–05 implementation authorization, US-020, US-021 and UI-07, covering the read portion of FR-TRX-009. The first implementation review returned CONDITIONAL PASS. The independent re-review passed AR-018-01 through AR-018-09. The Product Owner accepted the three [local UAT scenarios](25_DEV-018_UAT.md) on 29 December 2026. [Integration and closure](25_DEV-018_UAT.md#integration-and-closure) bring progress to 18/48 (37.50%). Additional cost €0.
 
 ## Remediation findings
 
@@ -73,4 +73,4 @@ Use an isolated test owner and synthetic data only. Prepare deleted records and 
 
 ## Release boundaries
 
-No deployment or merge. DEV-019 remains outside this change. Local automated results do not establish remote CI, manual acceptance, physical iPhone Safari, Android Chrome, installed PWA or assistive technology coverage. Keep the [DEV-017 Production UAT obligations](23_DEV-017_UAT.md), UX-017-01, RISK-015-01, TD-001, BUG-007-01, TL-008-01, TECH-015-01 and authentication throttling under [existing tracking](../README.md). Repeat the full ADR-014 index, identity, message and diff review before any commit.
+Integration did not deploy the application. DEV-019 remains outside this change. Physical iPhone Safari, Android Chrome, installed PWA and full assistive technology coverage remain unverified. Keep the [DEV-017 Production UAT obligations](23_DEV-017_UAT.md), UX-017-01, RISK-015-01, TD-001, BUG-007-01, TL-008-01, TECH-015-01 and authentication throttling under [existing tracking](../README.md). Repeat the full ADR-014 index, identity, message and diff review before any commit.
