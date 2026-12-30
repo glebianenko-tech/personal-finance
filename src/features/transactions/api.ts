@@ -17,7 +17,21 @@ export type Reconciliation = {
 }
 export type Preview = { balance:string; difference:string; eur:string|null; today:string; revision:string }
 export type Adjustment = Reconciliation & { preview:Preview }
-export type Command = Entry | Adjustment
+export type Guard = { id:string; version:number; root:string; rootVersion:number; fee:string|null; feeVersion:number|null }
+type Base = Pick<Reconciliation,'account'|'expected'|'date'> & { description:string|null }
+export type Changes = Base & (
+  { amount:string } | { actual:string; preview:Preview } |
+  Pick<Single,'amount'|'category'|'version'> | Pick<Transfer,'amount'|'toAccount'|'toExpected'|'toAmount'|'fee'>
+)
+export type ZeroCorrection = Omit<Adjustment,'owner'|'type'>
+export type Lifecycle = { owner:string; type:'lifecycle'; guard:Guard } & (
+  { action:'update'; changes:Changes } | { action:'delete'|'restore'; changes:null } |
+  { action:'delete'; changes:ZeroCorrection }
+)
+export type Changed = Pick<Lifecycle,'action'|'type'> & {
+  id:string; version:number; manual_transaction:'changed'
+}
+export type Command = Entry | Adjustment | Lifecycle
 export type AdjustmentReceipt = Pick<Adjustment,'type'|'account'|'actual'|'date'|'preview'> & {
   currency:string; id:string|null; manual_transaction:'saved'|'unchanged'
 }
@@ -112,7 +126,7 @@ export function validPreview(p:Preview,actual:string,date:string,currency:string
   return validSide(side) && consistentValuations(side)
 }
 
-export async function previewReconciliation(payload:Reconciliation) {
+export async function previewReconciliation(payload:Reconciliation & { exclude?:string }) {
   const { data,error,status } = await getSupabase().rpc('preview_reconciliation',{ payload })
   if (status===401 || status===403) return 'expired'
   if (error) return error.code==='22003' ? 'overflow' :
@@ -133,6 +147,15 @@ export function validAdjustment(value:unknown,original?:Command):value is Adjust
     (Object.keys(original.preview) as (keyof Preview)[]).every(k => original.preview[k]===r.preview[k]))
 }
 
+export function validChange(value:unknown,original?:Command):value is Changed {
+  const r = value as Changed
+  return r?.manual_transaction==='changed' && r.type==='lifecycle' && Object.keys(r).length===5 &&
+    uuid(r.id) && Number.isSafeInteger(r.version) && r.version>1 &&
+    ['update','delete','restore'].includes(r.action) &&
+    (!original || (original.type==='lifecycle' && original.action===r.action &&
+      original.guard.id===r.id && original.guard.version+1===r.version))
+}
+
 export async function transact(key:string,owner:string,original?:Command,lookup=false) {
   const entry = lookup ? undefined : original
   const { data,error,status } = await getSupabase().rpc(entry ? 'create_transaction' : 'resolve_transaction',
@@ -148,6 +171,8 @@ export async function transact(key:string,owner:string,original?:Command,lookup=
   if (status<200 || status>=300) return 'invalid_receipt'
   if (!entry && data && typeof data==='object' && 'manual_transaction' in data &&
     Object.keys(data).length===1 && data.manual_transaction==='not_saved') return null
+  if (validChange(data,original)) return data
+  if (original?.type==='lifecycle') return 'invalid_receipt'
   if (validAdjustment(data,original)) return data
   return original?.type!=='adjustment' && validReceipt(data,original) ? data : 'invalid_receipt'
 }

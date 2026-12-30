@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
+import { TransactionDetail } from './TransactionDetail'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { primary } from '@/features/auth/LoginPage'
 import { hasPending } from '@/features/transactions/pending'
@@ -44,6 +45,7 @@ export default function HistoryPage() {
   const owner = actions.ownerId()
   const accounts = useOptions('accounts')
   const categories = useOptions('categories')
+  const [selected,setSelected] = useState('')
   const [draft,setDraft] = useState(defaults)
   const [query,setQuery] = useState<{ filters:Filters; previous:Page }>({ filters:defaults,previous:empty })
   const [page,setPage] = useState(empty)
@@ -84,6 +86,8 @@ export default function HistoryPage() {
     return { className:field,value:draft[key],onChange:({target}:{target:{value:string}}) =>
       setDraft({ ...draft,[key]:key.endsWith('_date') ? formatDateInput(target.value) : target.value }) }
   }
+  if (selected) return <TransactionDetail key={selected} id={selected} open={setSelected}
+    refresh={() => load(query.filters)} />
   return <section className="grid min-w-0 gap-4 wrap-anywhere">
     <h1 className="text-heading font-semibold">История</h1>
     {hasPending(owner) && <p role="status">Есть операция без подтверждения. Проверьте результат в разделе «Внести».</p>}
@@ -128,6 +132,7 @@ export default function HistoryPage() {
         {row.category && <p className="text-sm">{row.category}</p>}
         {row.outgoing && <p className="font-medium tabular-nums">{sideLabel(row.outgoing,'−')}</p>}
         {row.incoming && <p className="font-medium tabular-nums">{sideLabel(row.incoming,'+')}</p>}
+        <button className="min-h-target text-left font-medium text-primary" onClick={() => setSelected(row.id)}>Открыть операцию</button>
       </li>)}
     </ol>
     {phase==='loading' ? <p role="status">Загрузка истории…</p> : phase==='failed' || phase==='invalid' ? <>

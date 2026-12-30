@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -55,7 +56,53 @@ function reconcile(key:number,id:number) {
     from (select jsonb_build_object('owner',k(1),'type','adjustment','account',k(${id}),'date',current_date,
       'actual','15','expected',public.read_accounts(k(${id}))#>'{0,snapshot}') p) input`
 }
+const removeTransfer = (key:number) => owner + `select public.create_transaction(k(${key}),
+  jsonb_build_object('type','lifecycle','owner',k(1),'changes',null,'action','delete',
+    'guard',public.read_transaction(jsonb_build_object('owner',k(1),'id',k(834)))->'guard'))`
+// Each case gets one account, one pre-existing transaction and two known keys.
+// Both sessions read version 1 while the winner is still uncommitted.
+function lifecycleRace(i:number, first:string, second:string, expected:string):Race {
+  const account = 2000+i
+  const id = 2100+i
+  function command(action:string,key:number) {
+    if (action==='archive') return change(account).replace('gen_random_uuid()', 'k('+key+')')
+    if (action==='expense') return recordExpense(key,account)
+    if (action==='fill') return owner + `select public.complete_missing_fx(k(${key}),jsonb_build_object('items',
+      jsonb_build_array(jsonb_build_object('id',k(${id}),'side','from','version',1,'rate',
+        (select id from exchange_rates where currency_code='USD' and rate_date=current_date-1 and source='manual')))))`
+    const input = action==='update' ? `jsonb_build_object('account',k(${account}),'date',current_date,
+      'actual','15','expected',read_accounts(k(${account}))#>'{0,snapshot}','description',null,
+      'preview',preview_reconciliation(jsonb_build_object('account',k(${account}),'date',current_date,
+        'actual','15','expected',read_accounts(k(${account}))#>'{0,snapshot}','owner',k(1),
+        'type','adjustment','exclude',k(${id}))))` : 'null'
+    const checkReplay = i===8 ? ` = jsonb_build_object('manual_transaction','changed','type','lifecycle',
+      'id',k(${id}),'action','delete','version',2)` : ''
+    const call = `public.create_transaction(k(${key}),jsonb_build_object('owner',k(1),
+      'type','lifecycle','action','${action}','changes',${input},
+      'guard',read_transaction(jsonb_build_object('owner',k(1),'id',k(${id})))->'guard'))`
+    return owner + (checkReplay ? `do $$ begin
+      if (${call}${checkReplay}) is not true then raise exception 'PF_TEST_replay_response'; end if;
+    end $$` : 'select '+call)
+  }
+  return ['DEV-019 '+i+' '+first+' / '+second,command(first,2200+i),
+    command(second,expected==='ok' ? 2200+i : 2300+i),expected]
+}
+
+const lifecycleCases = [
+  lifecycleRace(1,'archive','restore','P0001:stale_account'),
+  lifecycleRace(2,'restore','archive','P0001:nonzero_balance'),
+  lifecycleRace(3,'fill','delete','P0001:stale_transaction'),
+  lifecycleRace(4,'delete','fill','P0001:stale_fx'),
+  lifecycleRace(5,'delete','restore','P0001:stale_transaction'),
+  lifecycleRace(6,'restore','delete','P0001:stale_transaction'),
+  lifecycleRace(7,'expense','update','P0001:stale_preview'),
+  lifecycleRace(8,'delete','delete','ok'),
+]
+
+
 const raceCases: Race[] = [
+  ['fee added after read',attach(834),removeTransfer(1900),'P0001:stale_transaction'],
+  ['concurrent pair delete',removeTransfer(1901),removeTransfer(1902),'P0001:stale_transaction'],
   ['two reconciliations',reconcile(910,900),reconcile(911,900),'P0001:stale_preview'],
   ['movement before preview confirmation',recordExpense(912,901),reconcile(913,901),'P0001:stale_preview'],
   ['reconciliation before recovery',reconcile(914,902),resolveExpense(914),'ok'],
@@ -186,8 +233,8 @@ export async function runRaces(db: string, sql: (s: string) => string) {
   sql(`insert into transactions(id,user_id,type,from_account_id,to_account_id,from_amount,to_amount,
       from_amount_eur,to_amount_eur,operation_date,fx_status,source)
     select md5('dev008-test-'||i)::uuid,user_id,type,from_account_id,to_account_id,from_amount,to_amount,
-      from_amount_eur,to_amount_eur,operation_date,fx_status,source from transactions cross join generate_series(830,833) i
-      where id=md5('dev008-test-60')::uuid;
+      from_amount_eur,to_amount_eur,operation_date,fx_status,source from transactions cross join generate_series(830,834) i
+      where id=md5('dev008-test-'||case when i=834 then 59 else 60 end)::uuid;
     insert into accounts(id,user_id,name,type,currency_code)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','bank','EUR' from generate_series(510,511) i;
     insert into accounts(id,user_id,name,type,currency_code)
@@ -208,14 +255,14 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     insert into categories(id,user_id,name,type,parent_id,archived_at)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense',
       md5('dev008-test-'||(i-8))::uuid,now() from generate_series(320,321) i;`)
-  for (const [label, first, second, expected, waits = true] of raceCases) {
+  async function race([label,first,second,expected,waits=true]:Race) {
     const a = session(db,'dev008_a',first)
     let b
     try {
       await until("application_name='dev008_a' and state='idle in transaction'")
       b = session(db,'dev008_b',second,expected)
       b.finish()
-      if (waits) await until("application_name='dev008_b' and cardinality(pg_blocking_pids(pid))>0")
+      if (waits) await until("application_name='dev008_b' and exists(select from pg_stat_activity a where a.application_name='dev008_a' and a.pid=any(pg_blocking_pids(pg_stat_activity.pid)))")
       else await b.done
     } finally {
       a.finish()
@@ -224,6 +271,15 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     if (result[0] !== 'ok' || result[1] !== expected) throw new Error(label + ' ' + result.join('/'))
     console.log('Concurrent OK: ' + label + ' ' + expected)
   }
+  sql(readFileSync('supabase/tests/database/lifecycle-races.sql','utf8'))
+  const totals = () => sql('select (select count(*) from operation_requests),(select count(*) from audit_log),(select count(*) from transactions)').split('|').map(BigInt)
+  const before = totals()
+  for (const test of lifecycleCases) await race(test)
+  sql(readFileSync('supabase/tests/database/lifecycle-results.sql','utf8'))
+  const deltas = totals().map((n,i) => n-before[i]!)
+  if (deltas.join()!=='8,8,1') throw new Error('PF_TEST_lifecycle_partial_write')
+  console.log('AR-019-03 verified 8 balances, versions and states, 8 receipts, 8 audits and one competing movement.')
+  for (const test of raceCases) await race(test)
   sql(`do $$
   declare
     n integer;

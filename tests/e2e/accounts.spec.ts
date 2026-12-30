@@ -821,3 +821,93 @@ test('Accounts blocks a second write until an unanswered expense resolves',async
   await expect(page.getByText(item.snapshot.name,{ exact:true })).toBeVisible()
   expect(await page.evaluate(() => sessionStorage.getItem('pf.pending.alice'))).toBeNull()
 })
+
+test('UI-08 opening edit rejects a stale version, reloads and confirms zero separately',async ({page}) => {
+  await page.setViewportSize({ width:320,height:800 })
+  const id = randomUUID()
+  const date = '2026-01-01'
+  const row = { id,type:'opening',parent:null,date,time:date+'T12:00:00.000000Z',
+    deleted:false,description:null,category:null,incoming:null,
+    outgoing:{ name:item.snapshot.name,currency:'USD',amount:'2.0000',eur:null } }
+  let version = 1
+  const calls:string[] = []
+  await page.route('**/rest/v1/accounts?*',r => r.fulfill({ json:[] }))
+  await page.route('**/rest/v1/categories?*',r => r.fulfill({ json:[] }))
+  await page.route('**/rpc/read_history*',r => r.fulfill({ json:{ rows:[row],more:false } }))
+  await page.route('**/rpc/read_transaction*',r => r.fulfill({ json:{
+    guard:{id,version,root:id,rootVersion:version,fee:null,feeVersion:null},events:[],
+    parent:null,fee:null,linked:false,fromRate:null,toRate:null,
+    references:[{id:item.id,type:'wallet',currency:'USD',name:item.snapshot.name}],
+    item:{ id,version,type:'opening',description:null,operation_date:date,from_amount:'2.0000',
+      created_at:row.time,updated_at:row.time,fx_status:'missing',from_fx_rate_id:null,to_fx_rate_id:null,
+      from_account_id:item.id,to_account_id:null,to_amount:null,from_amount_eur:null,to_amount_eur:null,
+      parent_transaction_id:null,deleted_at:null,source:'manual',category_id:null,deleted_with_parent:false },
+  } }))
+  await page.route('**/rpc/create_transaction*',r => {
+    calls.push(r.request().postData()!)
+    version++
+    return r.fulfill({ status:400,json:{code:'P0001',message:'stale_transaction'} })
+  })
+  await page.route('**/rpc/resolve_transaction*',r => r.fulfill({json:{manual_transaction:'not_saved'}}))
+  await login(page)
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
+  await click('История')
+  await click('Открыть операцию')
+  await click('Редактировать')
+  const amount = page.getByLabel('Начальный остаток со знаком')
+  await expect(amount).toHaveValue('-2,00')
+  await amount.fill('-2,05')
+  await click('Сохранить изменения')
+  await expect(page.getByRole('alert')).toContainText('уже изменилась')
+  expect(JSON.parse(calls[0]!).payload.changes.amount).toBe('-2.05')
+  await click('Загрузить актуальную запись')
+  await expect(page.getByText(/Версия 2/)).toBeVisible()
+  await click('Редактировать')
+  await amount.fill('0')
+  await click('Перейти к удалению')
+  await expect(page.getByText(/будут пересчитаны/)).toBeVisible()
+  await click('Отмена')
+  expect(calls).toHaveLength(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+test('UI-08 refuses incomplete detail and renders both loan payment sides read-only',async ({page}) => {
+  await page.setViewportSize({ width:320,height:800 })
+  const id = randomUUID()
+  const date = '2026-01-01'
+  const time = date+'T12:00:00.123456Z'
+  const wallet = { id:item.id,name:item.snapshot.name,currency:'USD',type:'wallet' }
+  const loan = { id:randomUUID(),name:'Тестовый кредит',currency:'USD',type:'loan' }
+  const side = { currency:'USD',amount:'7.2500',eur:null }
+  const row = { id,type:'transfer',date,time,description:null,category:null,parent:null,deleted:false,
+    outgoing:{ ...side,name:wallet.name },incoming:{ ...side,name:loan.name } }
+  const tx = { id,type:'transfer',version:1,source:'manual',operation_date:date,created_at:time,updated_at:time,
+    from_account_id:wallet.id,to_account_id:loan.id,from_amount:side.amount,to_amount:side.amount,
+    from_amount_eur:null,to_amount_eur:null,from_fx_rate_id:null,to_fx_rate_id:null,fx_status:'missing',
+    parent_transaction_id:null,category_id:null,description:null,deleted_at:null,deleted_with_parent:false }
+  const detail = { item:tx,linked:true,parent:null,fee:null,fromRate:null,toRate:null,references:[wallet,loan],
+    guard:{ id,version:1,root:id,rootVersion:1,fee:null,feeVersion:null },events:[{ action:'create',version:1,at:time }] }
+  const replies = [{ ...detail,references:[wallet] },{ ...detail,item:{ ...tx,source:'invalid' } },
+    { ...detail,events:[{action:'bad',at:time,version:1}] },{ ...detail,item:{ ...tx,to_account_id:'bad' } },detail]
+  let writes = 0
+  await page.route('**/rest/v1/accounts?*',r => r.fulfill({ json:[item] }))
+  await page.route('**/rest/v1/categories?*',r => r.fulfill({ json:[] }))
+  await page.route('**/rpc/read_history*',r => r.fulfill({ json:{ rows:[row],more:false } }))
+  await page.route('**/rpc/read_transaction*',r => r.fulfill({ json:replies.shift() }))
+  await page.route('**/rpc/create_transaction*',r => { writes++; return r.abort() })
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
+  await login(page)
+  await click('История')
+  await click('Открыть операцию')
+  for (let i=0;i<4;i++) {
+    await expect(page.getByRole('alert')).toContainText('проверить данные операции')
+    await expect(page.getByRole('article')).toHaveCount(0)
+    await click('Загрузить актуальную запись')
+  }
+  await expect(page.getByText('Тестовый кошелёк · −7,25 USD · нет курса',{exact:true})).toBeVisible()
+  await expect(page.getByText('Тестовый кредит · +7,25 USD · нет курса',{exact:true})).toBeVisible()
+  await expect(page.getByText(/только в составе платежа/)).toBeVisible()
+  await expect(page.getByRole('button',{ name:/Редактировать|Удалить|Восстановить/ })).toHaveCount(0)
+  expect(writes).toBe(0)
+  expect(replies).toHaveLength(0)
+})

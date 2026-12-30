@@ -55,9 +55,9 @@ export async function checkReads(auth: Local, token: string, owner?: string, sql
   const page = await history.json()
   expect(owner ? history.ok && Array.isArray(page?.rows) : history.status===403 && page.code==='42501','history_session')
   if (!owner) {
-    for (const name of [...categoryActions,'preview_reconciliation','create_transaction','resolve_transaction','add_manual_rate','complete_missing_fx']) {
+    for (const name of [...categoryActions,'read_transaction','preview_reconciliation','create_transaction','resolve_transaction','add_manual_rate','complete_missing_fx']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
-        body:JSON.stringify(name==='initialize_categories' ? {} : name==='preview_reconciliation' ? { payload:{} } : { request_key:crypto.randomUUID(),payload:{} }) })
+        body:JSON.stringify(name==='initialize_categories' ? {} : name==='read_transaction' || name==='preview_reconciliation' ? { payload:{} } : { request_key:crypto.randomUUID(),payload:{} }) })
       expect(res.status===403 && (await res.json()).code==='42501','denied_'+name)
     }
     const write = await request(auth,actor,'rpc/create_account',{
@@ -146,6 +146,29 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   const snapshot = () => sql(tables.map(t =>
     `select row_to_json(r) from public.${t} r order by ${key(t)};`).join('\n'))
   const before = snapshot()
+  const transaction = (user:string) => sql(`select id from transactions where user_id='${user}' limit 1`)
+  const detail = (actor:Actor,id:string) => request(auth,actor,'rpc/read_transaction',{
+    method:'POST',headers:{ 'Content-Type':'application/json' },body:JSON.stringify({payload:{owner:a,id}}),
+  })
+  const ownId = transaction(a)
+  const own = await detail(owner,ownId)
+  const card = await own.json()
+  expect(own.ok && card.guard.id===ownId && !('user_id' in card.item),'detail_owner')
+  const deniedDetail = await detail(other,ownId)
+  expect(deniedDetail.status===403 && (await deniedDetail.json()).code==='42501','detail_session')
+  const foreignId = transaction(b)
+  const hiddenDetail = await detail(owner,foreignId)
+  expect(!hiddenDetail.ok && (await hiddenDetail.json()).message==='not_found','detail_foreign')
+  for (const actor of [other,owner]) {
+    const guard = actor===owner ? { ...card.guard,id:foreignId,root:foreignId } : card.guard
+    const result = await request(auth,actor,'rpc/create_transaction',{
+      method:'POST',headers:{ 'Content-Type':'application/json' },body:JSON.stringify({request_key:crypto.randomUUID(),
+        payload:{ owner:a,type:'lifecycle',guard,action:'delete',changes:null }}),
+    })
+    expect(!result.ok && (actor===other ? result.status===403 : (await result.json()).message==='not_found'),'lifecycle_foreign')
+  }
+  expect(snapshot()===before,'lifecycle_denied_mutation')
+  console.log('DEV-019 owner detail, foreign targets, session and unchanged database passed.')
   for (const deletion of ['active','deleted','all']) {
     const history = await request(auth,owner,'rpc/read_history',{
       method:'POST',headers:{ 'Content-Type':'application/json' },body:JSON.stringify({deletion}),
@@ -196,10 +219,10 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   await checkGraphql(auth, other, a, graphql)
   console.log(graphql ? 'GraphQL — профили изолированы.' : 'GraphQL отключён. Проверен отказ без данных.')
   for (const actor of actors) {
-    for (const name of actor.role==='anon' ? ['read_history','claim_fx_run','finish_fx_run'] : actor.role==='service_role' ?
-      [...categoryActions,'preview_reconciliation','create_transaction','resolve_transaction','read_history','read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
+    for (const name of actor.role==='anon' ? ['read_transaction','read_history','claim_fx_run','finish_fx_run'] : actor.role==='service_role' ?
+      [...categoryActions,'read_transaction','preview_reconciliation','create_transaction','resolve_transaction','read_history','read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
-        body:JSON.stringify(name.startsWith('read_') || name==='initialize_categories' ? {} : name==='preview_reconciliation' ? { payload:{} } : name.endsWith('_run') ?
+        body:JSON.stringify((name.startsWith('read_') && name!=='read_transaction') || name==='initialize_categories' ? {} : name==='read_transaction' || name==='preview_reconciliation' ? { payload:{} } : name.endsWith('_run') ?
           { run_id:crypto.randomUUID(),...(name==='finish_fx_run' ? { body:null,failure:'network' } : {}) } :
           { request_key:crypto.randomUUID(),payload:{} }) })
       expect([401,403,404].includes(res.status) && ['42501','PGRST202'].includes((await res.json()).code),'permissions_'+name)

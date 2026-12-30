@@ -115,8 +115,11 @@ export default function TransactionPage() {
         }
       } else if (response.state==='confirmed') {
         const result = response.receipt
-        setReceipt(result)
-        if (result.type!=='adjustment') {
+        if (result.type==='lifecycle') {
+          setMessage(result.action==='delete' ? 'Операция удалена.' :
+            result.action==='restore' ? 'Операция восстановлена.' : 'Изменения сохранены.')
+        } else setReceipt(result)
+        if (result.type!=='adjustment' && result.type!=='lifecycle') {
           setConfirmation('none')
           const destination = result.type==='transfer' ? result.toAccount : ''
           choices.set(scope,{ account:result.account,type:result.type,toAccount:destination })

@@ -535,6 +535,9 @@ isOneToOne: false
 "read_pending_fx":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"read_transaction":
+{ Args: { "payload": Json }; Returns: Json
+                           },
 "resolve_transaction":
 { Args: { "payload": Json,"request_key": string }; Returns: Json
                            },

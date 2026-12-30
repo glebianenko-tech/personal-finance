@@ -10,11 +10,13 @@ export type Command =
 export type Pending = Command & { key:string }
 export const pending = new WeakMap<object,Pending>()
 
-export async function readCategories() {
+export async function readCategories(initialize=true) {
   const client = getSupabase()
-  const init = await client.rpc('initialize_categories',{})
-  if (init.status===401 || init.status===403) return 'expired'
-  if (init.error || !init.data) throw new Error('initialization')
+  if (initialize) {
+    const init = await client.rpc('initialize_categories',{})
+    if (init.status===401 || init.status===403) return 'expired'
+    if (init.error || !init.data) throw new Error('initialization')
+  }
   const rows:Category[] = []
   for (;;) {
     let query = client.from('categories').select('id,type,name,parent_id,archived_at,version')

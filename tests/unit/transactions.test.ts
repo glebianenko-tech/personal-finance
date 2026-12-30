@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { netChange, positiveAmount, validAdjustment, validReceipt, type Entry } from '@/features/transactions/api'
+import { validChange, netChange, positiveAmount, validAdjustment, validReceipt, type Entry } from '@/features/transactions/api'
 
 const source = '10000000-0000-4000-8000-000000000001'
 const destination = '10000000-0000-4000-8000-000000000002'
@@ -79,4 +79,19 @@ it('checks signed reconciliation receipts beyond safe integer precision and reje
   const zero = { ...r,actual:preview.balance,preview:{ ...preview,difference:'0.00',eur:'0.00' } }
   expect(validAdjustment(zero)).toBe(false)
   expect(validAdjustment({ ...zero,id:null,manual_transaction:'unchanged' })).toBe(true)
+})
+
+it('binds lifecycle confirmations to action, target and next version, including recovery',() => {
+  const receipt = { manual_transaction:'changed',type:'lifecycle',action:'delete',id:transferId,version:4 }
+  const command = { owner:source,type:'lifecycle',action:'delete',changes:null,
+    guard:{ id:transferId,version:3,root:transferId,rootVersion:3,fee:feeId,feeVersion:1 } } as const
+  expect(validChange(receipt,command)).toBe(true)
+  expect(validChange(receipt)).toBe(true)
+  for (const patch of [{ action:'create' },{ id:null },{ version:1 },{ version:3.5 },{ version:'4' },
+    { extra:true },{ manual_transaction:'saved' },{ type:'income' }]) {
+    expect(validChange({ ...receipt,...patch })).toBe(false)
+  }
+  for (const patch of [{ action:'restore' },{ id:feeId },{ version:5 }]) {
+    expect(validChange({ ...receipt,...patch },command)).toBe(false)
+  }
 })
