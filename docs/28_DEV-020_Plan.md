@@ -1,5 +1,9 @@
 # DEV-020 · Audit, idempotency and core tests
 
+**Final decisions · 1 January 2027.** Architecture Re-review v2 PASS. Independent Automated Acceptance 6/6 PASS. AC-020-01–20 and AR-020-01–08 CLOSED. The [acceptance and integration register](29_DEV-020_Acceptance.md) supersedes pending statuses and earlier progress figures below. The original implementation plan and candidate evidence are retained as history.
+
+## Historical implementation authorization
+
 Implementation authorized against ba1b6ba8cc45cddd00c06d8b4afef7761d3dd1d9. Architecture Plan Review CONDITIONAL PASS. US-027, US-058, FR-DAT-002, FR-TRX-009, UI-08 and UX-F16. Project progress remains 19/48 (39.58%), additional costs EUR 0. No integration or release approval.
 
 ## Approved decisions and protocol before implementation

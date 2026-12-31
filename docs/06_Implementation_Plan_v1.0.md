@@ -173,7 +173,7 @@ Backup: GitHub Actions ежедневно, выгрузка схемы/данн�
 | D-10 · AI spending | EUR 0 permanently. Paid activation and payment methods prohibited. | DEV-025/026 |
 | JSON restore | Полная замена после проверки, независимой копии и подтверждения; определить remap ID/конфликты | DEV-038 |
 | Git/Issues | main + ветки задач, бесплатные Issues | DEV-004 |
-| [RISK-015-01](../README.md#risk-015-01--потеря-ключа-при-закрытии-вкладки) | Открыт. Потеря sessionStorage лишает вкладку UUID неподтверждённой операции. При новом вводе возможен дубль, требуется решение владельца и архитектора. | До раннего Production-релиза |
+| [RISK-015-01](../README.md#risk-015-01--потеря-ключа-при-закрытии-вкладки) | OPEN. DEV-020 retains a technical marker within one storage partition. Eviction, clearing, profile loss or separate contexts still require reconciliation and release review. | До раннего Production-релиза |
 | RISK-009-01 | Закрыт для Supabase Free во Франкфурте по результатам [DEV-011.B](12_DEV-011_B_Auth.md). Остаточные риски приняты | Для любой другой среды нужна отдельная проверка до выпуска |
 | Округление/FX | Единая точная политика, исторический курс на дату или предшествующий; согласовать tie-break, ручной курс и отложенную конвертацию | DEV-008/013 |
 | SQL детали | Перечни status/source/match_type, DEFAULT, блокировки, ограничения и точные типы | DEV-008, до соответствующих RPC |
@@ -222,4 +222,8 @@ Backup: GitHub Actions ежедневно, выгрузка схемы/данн�
 
 ## Roadmap addendum · 31 December 2026
 
-[Approved D-10](03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser) supersedes previous AI provider and spending assumptions. Keep all 48 tasks. DEV-021–024 cover native TypeScript parsing, recognition, clarification and personal rules. DEV-025–026 require verified free external fallback, privacy and Russian quality checks, quota controls, zero billing and safe local/manual fallback. DEV-027–028 cover debts, credits, repayments, interest and schedules. The first personal release requires the stabilized core and all these capabilities through DEV-028 instead of DEV-020, then mandatory Production readiness. No release authorization. DEV-020 progress remains 19/48 (39.58%), EUR 0 additional cost.
+[Approved D-10](03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser) supersedes previous AI provider and spending assumptions. Keep all 48 tasks. DEV-021–024 cover native TypeScript parsing, recognition, clarification and personal rules. DEV-025–026 require verified free external fallback, privacy and Russian quality checks, quota controls, zero billing and safe local/manual fallback. DEV-027–028 cover debts, credits, repayments, interest and schedules. The first personal release requires the stabilized core and all these capabilities through DEV-028 instead of DEV-020, then mandatory Production readiness. No release authorization. Progress at planning was 19/48 (39.58%), EUR 0 additional cost.
+
+## DEV-020 integration · 1 January 2027
+
+[Acceptance register](29_DEV-020_Acceptance.md) · Architecture Re-review v2 PASS, Independent Automated Acceptance 6/6 PASS. All AC-020-01–20 and AR-020-01–08 closed. Protected main advanced to `1ad4e98` and both implementation jobs passed. The project total changes from 19/48 to **20/48 (41.67%)** on successful final main CI for the documentation commit. Additional cost EUR 0. No release authorization or change to pre-Production obligations.
