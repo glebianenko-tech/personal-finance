@@ -67,7 +67,10 @@ export function ReconciliationForm({ account,close }:{ account:Account|undefined
       if (result.state==='expired') return void actions.verify()
       if (result.state==='retry') return setPhase(result.canRetry ? 'retry' : 'lookup')
       setDraft(undefined)
-      if (result.state==='confirmed') {
+      if (result.state==='resolved') {
+        setMessage(result.status==='not_saved' ? 'Запрос не был сохранён.' : 'Запрос подтверждён. Обновите соответствующий раздел.')
+        setPhase('done')
+      } else if (result.state==='confirmed') {
         if (result.receipt.type==='adjustment') setReceipt(result.receipt)
         else setMessage('Операция сохранена. Обновите список счетов.')
         setPhase('done')

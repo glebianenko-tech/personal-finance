@@ -55,7 +55,7 @@ export async function checkReads(auth: Local, token: string, owner?: string, sql
   const page = await history.json()
   expect(owner ? history.ok && Array.isArray(page?.rows) : history.status===403 && page.code==='42501','history_session')
   if (!owner) {
-    for (const name of [...categoryActions,'read_transaction','preview_reconciliation','create_transaction','resolve_transaction','add_manual_rate','complete_missing_fx']) {
+    for (const name of [...categoryActions,'read_transaction','preview_reconciliation','create_transaction','resolve_transaction','resolve_command','add_manual_rate','complete_missing_fx']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
         body:JSON.stringify(name==='initialize_categories' ? {} : name==='read_transaction' || name==='preview_reconciliation' ? { payload:{} } : { request_key:crypto.randomUUID(),payload:{} }) })
       expect(res.status===403 && (await res.json()).code==='42501','denied_'+name)
@@ -220,7 +220,7 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
   console.log(graphql ? 'GraphQL — профили изолированы.' : 'GraphQL отключён. Проверен отказ без данных.')
   for (const actor of actors) {
     for (const name of actor.role==='anon' ? ['read_transaction','read_history','claim_fx_run','finish_fx_run'] : actor.role==='service_role' ?
-      [...categoryActions,'read_transaction','preview_reconciliation','create_transaction','resolve_transaction','read_history','read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
+      [...categoryActions,'read_transaction','preview_reconciliation','create_transaction','resolve_transaction','resolve_command','read_history','read_account_overview','read_pending_fx','add_manual_rate','complete_missing_fx'] : ['claim_fx_run','finish_fx_run']) {
       const res = await request(auth,actor,'rpc/'+name,{ method:'POST',headers:{ 'Content-Type':'application/json' },
         body:JSON.stringify((name.startsWith('read_') && name!=='read_transaction') || name==='initialize_categories' ? {} : name==='read_transaction' || name==='preview_reconciliation' ? { payload:{} } : name.endsWith('_run') ?
           { run_id:crypto.randomUUID(),...(name==='finish_fx_run' ? { body:null,failure:'network' } : {}) } :
@@ -250,11 +250,11 @@ export async function checkRls(auth: Local, sql: Sql, session: Session, foreign:
     await checkReads(auth, owner.token, flag === true ? a : undefined)
   }
   expect(before === snapshot(),'final_snapshot')
-  await checkAccounts(auth,sql,owner,b)
+  await checkAccounts(auth,sql,owner,b,a)
   console.log('Проверены связанные выборки, RPC, закрытые схемы и актуальный логический признак владельца.')
 }
 
-async function checkAccounts(auth: Local, sql: Sql, actor: Actor, foreign: string) {
+async function checkAccounts(auth: Local, sql: Sql, actor: Actor, foreign: string, uid:string) {
   const call = async (action: string, args: object, failure?: string) => {
     const res = await request(auth,actor,'rpc/' + action,{
       method:'POST',headers:{ 'Content-Type':'application/json' },body:JSON.stringify(args),
@@ -293,6 +293,10 @@ async function checkAccounts(auth: Local, sql: Sql, actor: Actor, foreign: strin
   for (const [amount, currency] of [['-9999999999999999.99','USD'],['9999999999999999.99','EUR'],['0.01','RUB']] as const) {
     const args = create(amount,currency)
     const first = await call('create_account',args)
+    const recovered=await call('resolve_command',{request_key:args.request_key,payload:{owner:uid,family:'account'}})
+    expect(recovered.state==='saved' && recovered.family==='account' && Object.keys(recovered).length===2,'minimal_recovery')
+    await call('resolve_command',{request_key:args.request_key,payload:{owner:foreign,family:'account'}},'invalid_request')
+    await call('resolve_command',{request_key:args.request_key,payload:{owner:uid,family:'fx'}},'payload_conflict')
     const again = await call('create_account',args)
     expect(JSON.stringify(first) === JSON.stringify(again) && first.balance === amount &&
       first.opening.amount === amount && first.opening.eur === (currency === 'EUR' ? amount : null),'decimal')

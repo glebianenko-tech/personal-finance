@@ -47,6 +47,9 @@ const item = {
 }
 
 test.beforeEach(async ({ context }) => {
+  await context.route('**/rpc/resolve_command*',route=>route.fulfill({
+    json:{family:route.request().postDataJSON().payload.family,state:'not_saved'},
+  }))
   await context.route('**/auth/v1/**',async route => {
     const url = new URL(route.request().url())
     const user = { id:'alice',app_metadata:{ personal_finance_owner:true } }
@@ -815,7 +818,9 @@ test('Accounts blocks a second write until an unanswered expense resolves',async
   await click('Счета')
   await expect(page.getByText('Проверить результат')).toBeVisible()
   await expect(page.getByText(item.snapshot.name)).toHaveCount(0)
+  const resolved=page.waitForResponse('**/rpc/resolve_transaction*')
   await click('Проверить результат')
+  await resolved
   expect(lookups).toBe(2)
   await click('К списку')
   await expect(page.getByText(item.snapshot.name,{ exact:true })).toBeVisible()
@@ -910,4 +915,171 @@ test('UI-08 refuses incomplete detail and renders both loan payment sides read-o
   await expect(page.getByRole('button',{ name:/Редактировать|Удалить|Восстановить/ })).toHaveCount(0)
   expect(writes).toBe(0)
   expect(replies).toHaveLength(0)
+})
+
+async function recoveryRows(page:Page,replace?:unknown,owner='alice') {
+  return page.evaluate(({replace,owner})=>new Promise<unknown>((resolve,reject)=>{
+    const db=indexedDB.open('personal-finance.recovery.v1',1)
+    db.onupgradeneeded=()=>db.result.createObjectStore('pending')
+    db.onerror=()=>reject()
+    db.onsuccess=()=>{
+      const tx=db.result.transaction('pending','readwrite')
+      const table=tx.objectStore('pending')
+      if (replace!==undefined) table.put(replace,owner)
+      const request=table.get(owner)
+      tx.oncomplete=()=>{ db.result.close(); resolve(request.result) }
+      tx.onabort=()=>reject()
+    }
+  }),{replace,owner})
+}
+
+test('DEV-020 recovery after logout keeps only the technical key and rejects mismatched status',async ({page})=>{
+  const writes:string[]=[]
+  await page.route('**/rpc/create_account*',route=>{
+    writes.push(route.request().postDataJSON().request_key)
+    return route.abort()
+  })
+  let attempts=0
+  await page.route('**/rpc/resolve_command*',route=>{
+    expect(route.request().postDataJSON()).toEqual({request_key:writes[0],payload:{owner:'alice',family:'account'}})
+    return route.fulfill({json:{family:++attempts===1?'category':'account',state:'saved'}})
+  })
+  await page.route('**/rest/v1/categories?*',route=>route.fulfill({json:[]}))
+  await login(page)
+  await page.getByText('Добавить счёт').click()
+  await page.locator('#name').fill('Sensitive fixture')
+  await page.locator('#amount').fill('43,56')
+  await page.getByText('Сохранить').click()
+  await page.getByText('Повторить сохранение').waitFor()
+  await page.getByText('Выйти').click()
+  await page.locator('#login').waitFor()
+  const marker=[{family:'account',key:writes[0]}]
+  expect(await recoveryRows(page)).toEqual(marker)
+  expect(attempts).toBe(0)
+  await login(page)
+  await expect(page.getByText(/Перед новой записью/)).toBeVisible()
+  expect(attempts).toBe(0)
+  await page.getByRole('button',{name:'Внести'}).click()
+  await page.getByText('Проверить результат',{exact:true}).waitFor()
+  expect(await recoveryRows(page)).toEqual(marker)
+  await page.getByText('Проверить результат',{exact:true}).click()
+  await expect(page.getByText(/Запрос подтверждён/)).toBeVisible()
+  expect(await recoveryRows(page)).toBeUndefined()
+  expect(writes).toHaveLength(1)
+  expect(attempts).toBe(2)
+})
+
+test('DEV-020 corrupted storage and missing coordination block writes before delivery',async ({page})=>{
+  await login(page)
+  await page.getByText('Добавить счёт').click()
+  await page.locator('#name').fill('Fixture')
+  await page.locator('#amount').fill('10')
+  const corrupt=[{family:'fx',key:'bad'}]
+  await recoveryRows(page,corrupt)
+  const calls:string[]=[]
+  page.on('request',r=>{ if (/rpc\/(create_account|initialize_categories|resolve_command|create_transaction)/.test(r.url())) calls.push(r.url()) })
+  await page.getByText('Сохранить').click()
+  await expect(page.getByText(/Запись заблокирована/)).toBeVisible()
+  expect(await recoveryRows(page)).toEqual(corrupt)
+  await page.evaluate(()=>Object.defineProperty(navigator,'locks',{value:undefined}))
+  await page.getByRole('button',{name:'Внести'}).click()
+  await page.getByText('Проверить результат',{exact:true}).waitFor()
+  expect(calls).toEqual([])
+})
+
+test('DEV-020 imports a legacy UUID and never consumes another owner or a newer generation',async ({page})=>{
+  const old=randomUUID(),next=randomUUID()
+  const foreign=[{family:'category',key:randomUUID()}]
+  await login(page)
+  await page.getByText('Добавить счёт').waitFor()
+  await recoveryRows(page,foreign,'bob')
+  await page.evaluate(key=>sessionStorage.setItem('pf.pending.alice',key),old)
+  const newer=[{family:'account',key:next}]
+  let resolved=0
+  await page.route('**/rpc/resolve_transaction*',async route=>{
+    expect(route.request().postDataJSON().request_key).toBe(old)
+    expect(await recoveryRows(page)).toEqual([{family:'manual',key:old}])
+    await recoveryRows(page,newer)
+    resolved++
+    await route.fulfill({json:{manual_transaction:'not_saved'}})
+  })
+  await page.getByRole('button',{name:'Внести'}).click()
+  await page.getByText('Проверить результат',{exact:true}).waitFor()
+  expect(resolved).toBe(1)
+  expect(await recoveryRows(page)).toEqual(newer)
+  expect(await recoveryRows(page,undefined,'bob')).toEqual(foreign)
+})
+
+test('DEV-020 recovery routes each family and replays only the fixed initialization command',async ({page})=>{
+  const calls:string[]=[]
+  await page.route('**/rest/v1/categories?*',route=>route.fulfill({json:[]}))
+  await page.route('**/rpc/initialize_categories*',route=>{
+    expect(route.request().postDataJSON()).toEqual({})
+    calls.push('initialization')
+    return route.fulfill({json:{initialized:true}})
+  })
+  let key=randomUUID()
+  await page.route('**/rpc/resolve_command*',route=>{
+    const body=route.request().postDataJSON()
+    const family=body.payload.family
+    expect(body).toEqual({request_key:key,payload:{owner:'alice',family}})
+    calls.push(family)
+    return route.fulfill({json:{family,state:family==='fx'?'unchanged':'not_saved'}})
+  })
+  await login(page)
+  for (const [family,message] of [
+    ['category',/Запрос не был сохранён/],['fx',/Запрос выполнен без изменений/],['initialization',/Запрос подтверждён/],
+  ] as const) {
+    await page.getByText('Добавить счёт').waitFor()
+    key=randomUUID()
+    await recoveryRows(page,[{family,key:family==='initialization'?'7017fe07-f777-45af-82a4-4f281feaa871':key}])
+    await page.getByRole('button',{name:'Внести'}).click()
+    await page.getByText(message).waitFor()
+    expect(await recoveryRows(page)).toBeUndefined()
+    await page.getByRole('button',{name:'Счета',exact:true}).click()
+  }
+  expect(calls).toEqual(['category','fx','initialization'])
+})
+
+test('DEV-020 unavailable durable store prevents creating a new request',async ({page})=>{
+  await login(page)
+  await page.getByText('Добавить счёт').click()
+  await page.locator('#name').fill('Unavailable')
+  await page.locator('#amount').fill('10')
+  const writes:string[]=[]
+  page.on('request',r=>{ if (r.url().includes('/rpc/create_account')) writes.push(r.url()) })
+  await page.evaluate(()=>Object.defineProperty(window,'indexedDB',{value:undefined}))
+  await page.getByText('Сохранить').click()
+  await expect(page.getByText(/Запись заблокирована/)).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+for (const failAt of [1,2]) test('DEV-020 committed account survives notification failure '+failAt,async ({page})=>{
+  const keys:string[]=[]
+  await page.route('**/rpc/read_account_overview*',route=>route.fulfill({json:accountData(keys.length?[item]:[])}))
+  await page.route('**/rpc/create_account*',route=>{
+    keys.push(route.request().postDataJSON().request_key)
+    return route.fulfill({json:item})
+  })
+  await login(page)
+  await page.getByText('Добавить счёт',{exact:true}).click()
+  await page.locator('#name').fill(item.snapshot.name)
+  await page.locator('#amount').fill('10')
+  await page.evaluate(failAt=>{
+    let n=0
+    const post=BroadcastChannel.prototype.postMessage
+    BroadcastChannel.prototype.postMessage=function(data:unknown) {
+      if (this.name==='personal-finance.recovery.v1' && ++n===failAt) {
+        document.documentElement.dataset.failure=String(n)
+        throw new DOMException('Injected')
+      }
+      post.call(this,data)
+    }
+  },failAt)
+  await page.getByText('Сохранить').click()
+  await expect(page.getByRole('heading',{name:item.snapshot.name})).toBeVisible()
+  expect(await page.locator('html').getAttribute('data-failure')).toBe(String(failAt))
+  expect(await recoveryRows(page)).toBeUndefined()
+  await expect(page.getByText(/Запись заблокирована|Повторить сохранение/)).toHaveCount(0)
+  expect(keys).toHaveLength(1)
 })

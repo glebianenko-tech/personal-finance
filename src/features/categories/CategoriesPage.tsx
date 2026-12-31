@@ -1,3 +1,4 @@
+import { blocked,guarded } from '@/features/transactions/recovery'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { FormField } from '@/components/form-field'
@@ -87,15 +88,16 @@ export default function CategoriesPage() {
     let cancelled = false
     async function load() {
       try {
-        const result = await readCategories()
+        const result = await readCategories({scope,owner:actions.ownerId(),live:()=>!cancelled && actions.sessionScope()===scope})
         if (cancelled) return
         if (result==='expired') return void expire()
         setRows(result)
-      } catch {
-        if (!cancelled) setError('Не удалось загрузить категории. Проверьте подключение.')
+      } catch (error) {
+        if (!cancelled) setError(error instanceof Error && error.message===blocked ? blocked :
+          'Не удалось загрузить категории. Проверьте подключение.')
       }
     }
-    void load()
+    queueMicrotask(()=>{ if (!cancelled) void load() })
     return () => { cancelled=true; active.current=false }
   },[revision])
 
@@ -112,8 +114,17 @@ export default function CategoriesPage() {
     pending.set(scope,request)
     setBusy(true)
     setStatus('')
-    const result = await writeCategory(request).catch(() => 'unknown')
-    if (!active.current || pending.get(scope)!==request) return
+    const live=()=>active.current && actions.sessionScope()===scope && pending.get(scope)===request
+    const result = await guarded(scope,actions.ownerId(),live,'category',request.key,retry===request,
+      ()=>writeCategory(request)).catch(()=>'blocked' as const)
+    if (!live()) return
+    if (result==='blocked') {
+      pending.delete(scope)
+      setBusy(false)
+      setRetry(undefined)
+      setError(blocked)
+      return
+    }
     setBusy(false)
     if (result==='expired') return void expire()
     if (result==='unknown') return setRetry(request)

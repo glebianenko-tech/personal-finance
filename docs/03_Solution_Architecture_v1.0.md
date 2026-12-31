@@ -1,5 +1,7 @@
 # Solution Architecture 1.0 — Personal Finance
 
+> **Approved precedence addendum · 31 December 2026.** D-10 supersedes earlier AI spending rules. The permanent ceiling is EUR 0. No budget increase, payment method, paid tier, paid fallback or automatic billing is allowed. Disable external inference if free eligibility or pricing is uncertain. Preserve local and manual input. Earlier paid API, adjustable limit and provider references below are historical. See [D-10](03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser).
+
 ## 0. Паспорт документа
 
 | Параметр | Значение |
@@ -463,3 +465,13 @@ ERD должен определить окончательный набор та
 | 1.0 | 12.12.2026 | Архитектура утверждена. Исключена регистрация через email, зафиксирован вход по логину и паролю. Документ консолидирован для дальнейшего проектирования. |
 
 **Конец документа.**
+
+### ADR-015
+
+31 December 2026 · DEV-020. Approved D-020-A01–08, D-020-P01–07 and mandatory AR-020-01–04 are recorded in the [recovery contract](28_DEV-020_Plan.md). One owner-scoped durable technical marker survives logout. It conveys no access rights. Preserve all earlier security and release gates.
+
+### D-10 · Zero-Cost Hybrid AI Parser
+
+Product Owner decision of 31 December 2026. This addendum supersedes earlier provider preferences and tightens D-02 to a permanent EUR 0 ceiling. DEV-021–024 use native TypeScript parsing, account and category recognition, clarification and personalized rules. DEV-025 prefers GroqCloud Free API only after verifying availability, Russian quality and privacy. DEV-026 enforces free quotas, zero spend and local/manual fallback. No payment method, paid tier, paid model fallback or automatic billing. Disable external inference whenever eligibility or pricing cannot be verified. Never send complete financial history or unnecessary sensitive information. Retain all server validation and financial controls. No service activation in DEV-020.
+
+The first personal Production functional milestone moves from DEV-020 to DEV-028, including the stabilized core, hybrid parser, free external fallback, debts and credits, repayments, interest and schedules. Mandatory readiness work follows. This does not authorize a release.

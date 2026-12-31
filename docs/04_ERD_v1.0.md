@@ -1,5 +1,7 @@
 # ERD 1.0 — Personal Finance
 
+> **Approved precedence addendum · 31 December 2026.** D-10 supersedes earlier AI spending rules. The permanent ceiling is EUR 0. No budget increase, payment method, paid tier, paid fallback or automatic billing is allowed. Disable external inference if free eligibility or pricing is uncertain. Preserve local and manual input. Earlier paid API, adjustable limit and provider references below are historical. See [D-10](03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser).
+
 ## 0. Паспорт документа
 
 | Параметр | Значение |

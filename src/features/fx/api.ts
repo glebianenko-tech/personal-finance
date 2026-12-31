@@ -1,3 +1,4 @@
+import { validKey } from '@/features/transactions/recovery'
 import { getSupabase } from '@/lib/supabase/client'
 import { validAccount } from '@/features/accounts/api'
 import type { Account } from '@/features/accounts/model'
@@ -74,7 +75,8 @@ export async function saveFx(request:FxRequest) {
   })
   if (status === 401 || status === 403) return 'expired'
   if (error) return error.code === 'P0001' ? error.message : error.code === '22003' ? 'overflow' : 'unknown'
-  if (data && typeof data === 'object' && !Array.isArray(data) &&
-    (request.action === 'add_manual_rate' ? typeof data.id === 'string' : typeof data.changed === 'number')) return 'ok'
+  if (data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length===1 &&
+    (request.action === 'add_manual_rate' ? validKey(data.id) : 'items' in request.payload &&
+      data.changed===new Set(request.payload.items.map(i=>i.id)).size && data.changed>0)) return 'ok'
   return 'unknown'
 }

@@ -312,14 +312,14 @@ isOneToOne: false
                   ]
                 },"operation_requests": {
                   Row: {
-                    "completed_at": string | null,"created_at": string,"id": string,"idempotency_key": string,"payload_hash": string,"result": Json | null,"user_id": string
+                    "completed_at": string | null,"created_at": string,"id": string,"idempotency_key": string,"payload_hash": string,"request_family": string | null,"result": Json | null,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "completed_at"?: string | null,"created_at"?: string,"id"?: string,"idempotency_key": string,"payload_hash": string,"result"?: Json | null,"user_id": string
+                    "completed_at"?: string | null,"created_at"?: string,"id"?: string,"idempotency_key": string,"payload_hash": string,"request_family"?: string | null,"result"?: Json | null,"user_id": string
                   }
                   Update: {
-                    "completed_at"?: string | null,"created_at"?: string,"id"?: string,"idempotency_key"?: string,"payload_hash"?: string,"result"?: Json | null,"user_id"?: string
+                    "completed_at"?: string | null,"created_at"?: string,"id"?: string,"idempotency_key"?: string,"payload_hash"?: string,"request_family"?: string | null,"result"?: Json | null,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -537,6 +537,9 @@ isOneToOne: false
                            },
 "read_transaction":
 { Args: { "payload": Json }; Returns: Json
+                           },
+"resolve_command":
+{ Args: { "payload": Json,"request_key": string }; Returns: Json
                            },
 "resolve_transaction":
 { Args: { "payload": Json,"request_key": string }; Returns: Json

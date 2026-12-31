@@ -1,5 +1,7 @@
 # DEV-008 — реестр решений от 13.12.2026
 
+> **Approved precedence addendum · 31 December 2026.** D-10 supersedes earlier AI spending rules. The permanent ceiling is EUR 0. No budget increase, payment method, paid tier, paid fallback or automatic billing is allowed. Disable external inference if free eligibility or pricing is uncertain. Preserve local and manual input. Earlier paid API, adjustable limit and provider references below are historical. See [D-10](03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser).
+
 Основание — [ERD 1.0](04_ERD_v1.0.md), [план](06_Implementation_Plan_v1.0.md) и решения технического архитектора и владельца по DEV-008. Кроме явно указанной поправки к бюджету, утверждённые требования не пересматриваются.
 
 ## Продуктовое решение D-02 в новой редакции

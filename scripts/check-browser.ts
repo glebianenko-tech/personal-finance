@@ -1,10 +1,11 @@
 import { randomInt } from 'node:crypto'
+import { checkRecovery,evidence,notificationFault,verifyFault } from './check-recovery.ts'
 import { chromium, type Page } from '@playwright/test'
 import { createServer } from 'vite'
 import { localOrigin } from '../src/lib/supabase/config.ts'
 import { simultaneousAttempts } from '../tests/e2e/pin-lockout.ts'
 
-export async function browserCheck(key: string, login: string, password: string) {
+export async function browserCheck(key: string, login: string, password: string,sql:(s:string)=>string) {
   const server = await createServer({
     mode: 'development',
     server: { host: '127.0.0.1', port: 5177, strictPort: true },
@@ -72,8 +73,22 @@ export async function browserCheck(key: string, login: string, password: string)
     await page.getByText(/Нет подходящего курса/).waitFor()
     await page.locator('#fx-value').fill('0,5')
     await click('Проверить курс')
+    const quote=evidence(sql,'fx')
+    let dropped=false
+    await page.route('**/rpc/add_manual_rate*',async route=>{
+      quote.attempt(route.request().postDataJSON().request_key)
+      if (dropped) return route.continue()
+      const response=await route.fetch()
+      if (!response.ok()) return route.fulfill({response})
+      dropped=true
+      return route.abort()
+    })
+    await notificationFault(page)
     await click('Подтвердить курс')
+    await click('Повторить сохранение')
     await page.getByText('Курс сохранён').waitFor()
+    await verifyFault(page,2)
+    quote.verify()
     await page.getByRole('checkbox').check()
     await click('Подтвердить пересчёт (1)')
     await page.getByText('Нет пропусков').waitFor()
@@ -97,8 +112,11 @@ export async function browserCheck(key: string, login: string, password: string)
     await click('Добавить категорию')
     await page.locator('#category-name').fill('Browser fixture')
     await page.getByLabel('Родительская категория').selectOption({ label:'Питание' })
+    const category=evidence(sql,'category')
+    await notificationFault(page)
     let original = ''
     await page.route('**/rpc/create_category*',async route => {
+      category.attempt(route.request().postDataJSON().request_key)
       const body = route.request().postData()!
       if (original) {
         if (body!==original) return route.abort()
@@ -112,6 +130,8 @@ export async function browserCheck(key: string, login: string, password: string)
     await click('Сохранить')
     await click('Повторить сохранение')
     await click('Питание / Browser fixture')
+    await verifyFault(page,2)
+    category.verify()
     await page.getByLabel('Родительская категория').selectOption('')
     await page.locator('#category-name').fill('Renamed')
     await click('Сохранить')
@@ -162,10 +182,13 @@ export async function browserCheck(key: string, login: string, password: string)
     await page.locator('#entry-category').selectOption({ label:'Питание' })
     await page.locator('#entry-amount').fill('0,05')
     await page.locator('#entry-description').fill('Manual fixture')
+    let proof=evidence(sql,'expense')
+    await notificationFault(page)
     let manualKey = ''
     let recovered = false
     let adjustmentWrites = 0
     await page.route('**/rpc/create_transaction*',async route => {
+      proof.attempt(route.request().postDataJSON().request_key)
       // Count attempts before the lost-response fixture can suppress a duplicate.
       if (route.request().postDataJSON().payload.type==='adjustment') adjustmentWrites++
       if (manualKey) return route.abort()
@@ -181,13 +204,17 @@ export async function browserCheck(key: string, login: string, password: string)
     })
     await click('Сохранить')
     await page.getByText('Повторить сохранение').waitFor()
+    await verifyFault(page,1,manualKey)
     if (!await page.evaluate(key => Object.values(sessionStorage).includes(key) &&
       !JSON.stringify([localStorage,sessionStorage]).includes('Manual fixture'),manualKey)) throw new Error()
     await page.reload()
     await page.locator('#pin').waitFor()
     if (recovered) throw new Error()
+    await notificationFault(page)
     await unlock(page)
     await page.getByText('Операция сохранена').waitFor()
+    await verifyFault(page,1)
+    proof.verify()
     await page.getByText('Остаток · Locked fixture · −1 234,61 USD').waitFor()
     if (!recovered) throw new Error()
     await click('Счета')
@@ -209,13 +236,19 @@ export async function browserCheck(key: string, login: string, password: string)
     await page.locator('#entry-category').selectOption({ label:'Питание' })
     manualKey=''
     recovered=false
+    proof=evidence(sql,'transfer')
+    await notificationFault(page)
     await click('Сохранить')
     await page.getByText('Повторить сохранение').waitFor()
+    await verifyFault(page,1,manualKey)
     await page.reload()
     await page.locator('#pin').waitFor()
     if (recovered) throw new Error()
+    await notificationFault(page)
     await unlock(page)
     await page.getByText('Комиссия · 1,00 USD · Locked fixture').waitFor()
+    await verifyFault(page,1)
+    proof.verify()
     await page.getByText('Остаток · EUR fixture · −10,00 €').waitFor()
     if (!recovered) throw new Error()
     await click('История')
@@ -417,8 +450,10 @@ export async function browserCheck(key: string, login: string, password: string)
     const rejection = await denied.json()
     if (denied.status!==403 || rejection.code!=='42501' || 'rows' in rejection) throw new Error()
     console.log('AR-018-07: three tabs hidden after lockout and reload, history 200 with rows then 403/42501.')
+    await checkRecovery(origin,login,password,pin,sql)
     return adjustmentKey
   } catch (error) {
+    if (error instanceof Error && /^PF_TEST_recovery_[a-z]+$/.test(error.message)) throw error
     const line = error instanceof Error && error.stack?.match(/check-browser\.ts:(\d+)/)?.[1]
     throw new Error('PF_TEST_browser_line_' + (line || 'unknown'))
   } finally {

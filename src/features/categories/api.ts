@@ -1,3 +1,4 @@
+import { ensureCategories,validKey } from '@/features/transactions/recovery'
 import { getSupabase } from '@/lib/supabase/client'
 import { categoryTree, type Category, type Kind } from './model'
 
@@ -10,12 +11,11 @@ export type Command =
 export type Pending = Command & { key:string }
 export const pending = new WeakMap<object,Pending>()
 
-export async function readCategories(initialize=true) {
+export async function readCategories(initialize:false|{scope:object; owner:string; live:()=>boolean}) {
   const client = getSupabase()
   if (initialize) {
-    const init = await client.rpc('initialize_categories',{})
-    if (init.status===401 || init.status===403) return 'expired'
-    if (init.error || !init.data) throw new Error('initialization')
+    const {scope,owner,live}=initialize
+    if (await ensureCategories(scope,owner,live)==='expired') return 'expired'
   }
   const rows:Category[] = []
   for (;;) {
@@ -40,6 +40,7 @@ export async function writeCategory(request:Pending) {
   })
   if (status===401 || status===403) return 'expired'
   if (error) return error.code==='P0001' ? error.message : 'unknown'
-  return data && typeof data==='object' && 'id' in data && typeof data.id==='string' &&
-    'version' in data && typeof data.version==='number' ? 'saved' : 'unknown'
+  return data && typeof data==='object' && Object.keys(data).length===2 &&
+    'id' in data && validKey(data.id) && 'version' in data && Number.isSafeInteger(data.version) &&
+    ('id' in request.payload ? data.id===request.payload.id && data.version===request.payload.version+1 : data.version===1) ? 'saved' : 'unknown'
 }

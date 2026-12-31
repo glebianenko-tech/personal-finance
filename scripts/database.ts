@@ -1,3 +1,5 @@
+import { disposable } from './disposable.ts'
+import { testProject } from './test-project.ts'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -11,7 +13,7 @@ const command = process.argv[2]
 const rebuild = ['rebuild','auth','browser','rls','isolated-types','fx'].includes(command ?? '')
 const root = realpathSync(process.cwd())
 const main = 'personal-finance'
-const test = 'personal-finance-schema-test'
+const test = testProject
 const project = rebuild ? test : main
 const db = 'supabase_db_' + project
 const cliPath = join(root, 'node_modules/supabase/dist/supabase.js')
@@ -19,6 +21,8 @@ const config = readFileSync('supabase/config.jsonc', 'utf8')
 const migrations = readdirSync('supabase/migrations').filter(f => f.endsWith('.sql')).sort()
 const typePath = 'src/lib/supabase/database.types.ts'
 let cwd = root
+let ownership:ReturnType<typeof disposable> | undefined
+let expectedConfig=''
 
 function run(program: string, args: string[], input?: string) {
   const result = spawnSync(program, args, {
@@ -36,6 +40,11 @@ function run(program: string, args: string[], input?: string) {
 }
 
 function cli(...args: string[]) {
+  if (rebuild) {
+    const file=join(cwd,'supabase/config.jsonc')
+    if (!expectedConfig || realpathSync(file)!==file || readFileSync(file,'utf8')!==expectedConfig ||
+      !realpathSync(cwd).startsWith(join(root,'.vite','schema-test-'))) throw Error('PF_TEST_config_changed')
+  }
   return run(process.execPath, [cliPath, ...args, '--workdir', cwd])
 }
 
@@ -112,6 +121,9 @@ function verify() {
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('reconciliation') + '\nrollback;')
   sql('begin;\n' + testFile('fixtures') + '\n' + testFile('lifecycle') + '\nrollback;')
   console.log('DEV-019 lifecycle, pairs, FX, rollback, version and recovery passed.')
+  sql('begin;\n' + testFile('fixtures') + '\n' + testFile('recovery') + '\nrollback;')
+  console.log('DEV-020: 8 exact rollbacks, 13 negative cases, legacy/incomplete isolation, 3 tombstones, 7 commands, 9 events, pair v1 balances 79.00/70.00.')
+  console.log('DEV-020 manual tombstone 100.00, one recovered expense v1 87.50, USD 100.00 frozen EUR 90.00 after 0.80. Additional 6 requests and 7 audits.')
   checkHistory()
   for (const level of ['read committed', 'read uncommitted', 'repeatable read', 'serializable']) {
     const actual = sql(`begin isolation level ${level};
@@ -154,12 +166,13 @@ function resetTestOnly() {
       !readFileSync(join(cwd, 'supabase/config.jsonc'),'utf8').includes('"project_id": "' + test + '"') ||
       docker('ps','--filter','name=^/supabase_db_' + main + '$','-q')) throw new Error('Сброс запрещён')
   assertTarget()
-  cli('db','reset','--no-seed')
+  if (!ownership) throw Error('PF_TEST_missing_proof')
+  ownership.reset(()=>cli('db','reset','--no-seed'))
   assertTarget()
 }
 
 function upgradeFx(target: string, deferred: string[]) {
-  if (project !== test || command !== 'fx' || deferred.length !== 9) throw new Error('PF_TEST_upgrade_target')
+  if (project !== test || command !== 'fx' || deferred.length !== 10) throw new Error('PF_TEST_upgrade_target')
   assertTarget()
   assertEmpty()
   sql(testFile('fixtures'))
@@ -211,6 +224,19 @@ function upgradeFx(target: string, deferred: string[]) {
   cli('migration','up')
   if (sql(testFile('upgrade-transfer')) !== receipt || legacy() !== prior) throw new Error('PF_TEST_replay_lifecycle')
   console.log('015 → 016 → 01610 → 017 → 018 → 019 preserved history, audit and replay.')
+  const previousCommands=sql(testFile('upgrade-recovery'))
+  const before020=legacy()
+  const recovery = deferred[9]!
+  writeFileSync(join(target,'migrations',recovery),readFileSync(join('supabase/migrations',recovery)))
+  cli('migration','up')
+  const upgraded = () => sql(`select md5(jsonb_agg(to_jsonb(t)-'parent_transaction_id'-'deleted_with_parent' order by id)::text)
+    from public.transactions t;
+    select md5(jsonb_agg(to_jsonb(r)-'request_family' order by id)::text) from operation_requests r;
+    select md5(jsonb_agg(to_jsonb(a) order by id)::text) from audit_log a;`)
+  if (upgraded() !== before020 || sql(testFile('upgrade-transfer')) !== receipt ||
+    sql(testFile('upgrade-recovery')) !== previousCommands || upgraded() !== before020 ||
+    sql('select count(*) from operation_requests where request_family is not null') !== '0') throw new Error('PF_TEST_020_upgrade')
+  console.log('DEV-020 populated upgrade: historical digests, receipts, exact replay across five families, ledger and audit preserved. No backfill.')
   resetTestOnly()
 }
 
@@ -224,12 +250,14 @@ function snapshot() {
 }
 
 async function isolated() {
-  const running = () => docker('ps','--filter','name=^/supabase_.*_personal-finance(-schema-test)?$','-q')
+  const running = () => docker('ps','--filter','name=^/supabase_.*_personal-finance(-schema-test(-dev020)?)?$','-q')
   if (running()) throw new Error('Сначала остановите Local и тестовый стек')
   const mainVolumes = () => docker('volume','ls','--filter','name=_personal-finance$','--format','{{.Name}} {{.Mountpoint}}')
   const before = mainVolumes()
+  const guard = disposable(test,docker,!!process.env.CI)
+  ownership=guard
   function stopAndVerify() {
-    cli('stop')
+    guard.stop(()=>cli('stop','--no-backup'))
     if (running()) throw new Error('После остановки остались контейнеры проекта')
     if (before !== mainVolumes()) throw new Error('Изменился набор томов Local')
     console.log('Тестовый стек остановлен, тома Local сохранены.')
@@ -247,14 +275,17 @@ async function isolated() {
       writeFileSync(join(target,'functions','refresh-fx',file),readFileSync(join('supabase/functions/refresh-fx',file)))
     }
   }
-  writeFileSync(join(target,'config.jsonc'),command === 'fx' ? setupFx(target,isolatedConfig) : isolatedConfig)
-  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql') || f.endsWith('_manual_transactions.sql') || f.endsWith('_transfers.sql') || f.endsWith('_fee_snapshot.sql') || f.endsWith('_reconciliation.sql') || f.endsWith('_history.sql') || f.endsWith('_lifecycle.sql')) : []
+  expectedConfig=command === 'fx' ? setupFx(target,isolatedConfig) : isolatedConfig
+  if (!expectedConfig.includes('"project_id": "'+test+'"') || expectedConfig.match(/^\s*"project_id"\s*:/gm)?.length!==1)
+    throw Error('PF_TEST_project_config')
+  writeFileSync(join(target,'config.jsonc'),expectedConfig,{flag:'wx'})
+  const deferred = command === 'fx' ? migrations.filter(f => f.includes('_fx_') || f.endsWith('_categories_rpc.sql') || f.endsWith('_manual_transactions.sql') || f.endsWith('_transfers.sql') || f.endsWith('_fee_snapshot.sql') || f.endsWith('_reconciliation.sql') || f.endsWith('_history.sql') || f.endsWith('_lifecycle.sql') || f.endsWith('_recovery.sql')) : []
   for (const f of migrations) {
     if (!deferred.includes(f)) writeFileSync(join(target,'migrations',f),readFileSync(join('supabase/migrations',f)))
   }
+  console.log('Запуск отдельной тестовой базы ' + test)
+  guard.start(()=>cli('start','-x',command === 'fx' ? 'logflare,vector' : 'logflare,vector,edge-runtime'))
   try {
-    console.log('Запуск отдельной тестовой базы ' + test)
-    cli('start','-x',command === 'fx' ? 'logflare,vector' : 'logflare,vector,edge-runtime')
     resetTestOnly()
     if (command === 'fx') {
       upgradeFx(target,deferred)
@@ -279,7 +310,7 @@ async function isolated() {
         // Run the original Vitest suite against the populated isolated stack.
         const result = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs','run','--mode','integration'], {
           cwd: root, windowsHide: true, timeout: 90000, stdio: 'inherit',
-          env: { ...process.env, PF_SCHEMA_TEST: '1', VITE_APP_ENV: 'local',
+          env: { ...process.env, PF_SCHEMA_TEST: '1', PF_PROBE_PROJECT:test, VITE_APP_ENV: 'local',
             VITE_SUPABASE_URL: auth.url, VITE_SUPABASE_PUBLISHABLE_KEY: auth.key },
         })
         if (result.status !== 0) throw new Error('Проверка изолированного API не завершена')

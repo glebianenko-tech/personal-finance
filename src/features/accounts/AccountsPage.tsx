@@ -1,3 +1,4 @@
+import { blocked,guarded } from '@/features/transactions/recovery'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ChevronRight, Landmark, Plus, Wallet } from 'lucide-react'
 import { Card } from '@/components/ui/card'
@@ -185,8 +186,17 @@ export default function AccountsPage() {
     pending.set(scope,request)
     setBusy(true)
     setError('')
-    const result = await writeAccount(request).catch(() => 'unknown')
-    if (!active.current || pending.get(scope) !== request) return
+    const live=()=>active.current && actions.sessionScope()===scope && pending.get(scope)===request
+    const result = await guarded(scope,actions.ownerId(),live,'account',request.key,retry===request,
+      ()=>writeAccount(request)).catch(()=>'blocked' as const)
+    if (!live()) return
+    if (result==='blocked') {
+      pending.delete(scope)
+      setBusy(false)
+      setRetry(undefined)
+      setError(blocked)
+      return
+    }
     setBusy(false)
     if (result === 'unknown') return setRetry(request)
     pending.delete(scope)

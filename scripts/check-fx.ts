@@ -1,9 +1,10 @@
+import { testProject } from './test-project.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-const stack = 'personal-finance-schema-test'
+const stack = testProject
 const endpoint = 'http://supabase_kong_' + stack + ':8000/functions/v1/refresh-fx'
 
 // Only the isolated stack gets this transport. It never forwards a provider request.

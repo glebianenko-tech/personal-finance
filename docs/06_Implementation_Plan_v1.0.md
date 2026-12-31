@@ -1,5 +1,7 @@
 # Implementation Plan 1.0 — Personal Finance
 
+> **Approved precedence addendum · 31 December 2026.** D-10 supersedes earlier AI spending rules. The permanent ceiling is EUR 0. No budget increase, payment method, paid tier, paid fallback or automatic billing is allowed. Disable external inference if free eligibility or pricing is uncertain. Preserve local and manual input. Earlier paid API, adjustable limit and provider references below are historical. See [D-10](03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser).
+
 | Параметр | Значение |
 |---|---|
 | Артефакт | №6 — Implementation Plan |
@@ -17,7 +19,7 @@
 
 ## 2. Стек и ограничения
 
-React + TypeScript + Vite; Tailwind CSS/shadcn/ui; vite-plugin-pwa; Recharts; Supabase Auth/PostgreSQL/Edge Functions; ExchangeRate-API; OpenAI API fallback; GitHub/Actions; Cloudflare Pages; Vitest/Playwright. Предлагаемые средства разработчика: Windows PowerShell, VS Code, Node.js LTS/npm, Git, Docker Desktop/WSL для локального Supabase. Проверять совместимость версий непосредственно перед инициализацией, фиксировать lock-файл. Не покупать домен/VPS/платные подписки для MVP. По D-02 от 13.12.2026 бюджет ИИ по умолчанию €0, расходы ограничены лимитом владельца с запасом на налоги и FX; локальная разработка не требует платного API. Актуальные условия бесплатных тарифов, модель/стоимость API и доступность квот проверяются перед подключением; не являются гарантией данного плана.
+React + TypeScript + Vite; Tailwind CSS/shadcn/ui; vite-plugin-pwa; Recharts; Supabase Auth/PostgreSQL/Edge Functions; ExchangeRate-API; GroqCloud Free fallback under D-10; GitHub/Actions; Cloudflare Pages; Vitest/Playwright. Предлагаемые средства разработчика: Windows PowerShell, VS Code, Node.js LTS/npm, Git, Docker Desktop/WSL для локального Supabase. Проверять совместимость версий непосредственно перед инициализацией, фиксировать lock-файл. Не покупать домен/VPS/платные подписки для MVP. D-10 tightens D-02 to a permanent EUR 0 ceiling. Актуальные условия бесплатных тарифов, модель/стоимость API и доступность квот проверяются перед подключением; не являются гарантией данного плана.
 
 ## 3. Репозиторий и окружения
 
@@ -97,8 +99,8 @@ Local — Docker/Supabase и вымышленные данные. Preview — и
 | DEV-022 | Распознавание категорий и счетов | US-024,031 / UI-05 | Только однозначные совпадения справочников |
 | DEV-023 | Уточняющие вопросы | US-025–027,033 / UI-05 | Нет счёта — вопрос всегда; валидное однозначное сохранение без второго подтверждения, Undo |
 | DEV-024 | Запоминание правил | US-099 / UI-12 | Правила повторно применяются, не обходят обязательные уточнения |
-| DEV-025 | Интеграция OpenAI API | US-100,101 / UI-05 | Заменяемый адаптер, минимальный контекст, проверка JSON; сначала mock; реальный вызов только после 026 и разрешения |
-| DEV-026 | Контроль токенов и бюджета | US-102–104 / UI-16 | Атомарный резерв/учёт, лимит, тест конкурентности/таймаутов, ручной fallback |
+| DEV-025 | Free external fallback under D-10 (GroqCloud preferred) | US-100,101 / UI-05 | Заменяемый адаптер, минимальный контекст, проверка JSON; сначала mock; реальный вызов только после 026 и разрешения |
+| DEV-026 | Free quotas, permanent EUR 0 ceiling and safe fallback | US-102–104 / UI-16 | Атомарный резерв/учёт, лимит, тест конкурентности/таймаутов, ручной fallback |
 | DEV-027 | Долги и кредиты | US-034,035,037,040,106 / UI-10 | Связанный счёт, начальная/текущая сумма, тип, контрагент, закрытие при нуле |
 | DEV-028 | Погашение, проценты и графики | US-036,038,039 / UI-10 | Principal/interest, частичные платежи, график не факт; согласованное изменение/отмена |
 | DEV-029 | Автомобили и история оценки | US-041–043,106 / UI-11 | Начальная и новые оценки с датами, деньги не меняются |
@@ -168,7 +170,7 @@ Backup: GitHub Actions ежедневно, выгрузка схемы/данн�
 | Вопрос | Предлагаемый вариант / действие | До какой задачи |
 |---|---|---|
 | Канал/время/повторы напоминаний | In-app, без push/email; не доставляет при закрытой PWA; согласовать время и повторы | DEV-042 |
-| Платный режим | По умолчанию 0 EUR, включение после согласия, бюджет меняет только владелец | DEV-025/026 |
+| D-10 · AI spending | EUR 0 permanently. Paid activation and payment methods prohibited. | DEV-025/026 |
 | JSON restore | Полная замена после проверки, независимой копии и подтверждения; определить remap ID/конфликты | DEV-038 |
 | Git/Issues | main + ветки задач, бесплатные Issues | DEV-004 |
 | [RISK-015-01](../README.md#risk-015-01--потеря-ключа-при-закрытии-вкладки) | Открыт. Потеря sessionStorage лишает вкладку UUID неподтверждённой операции. При новом вводе возможен дубль, требуется решение владельца и архитектора. | До раннего Production-релиза |
@@ -217,3 +219,7 @@ Backup: GitHub Actions ежедневно, выгрузка схемы/данн�
 - 27 December 2026 — **DEV-016 Done.** [Transfers and currency exchange](21_DEV-016_Plan.md) accepted by the Product Owner and architect. Original UAT 15/15, targeted UAT 3/3. AR-016-01 through AR-016-05 closed. Both required jobs passed on the [branch](https://github.com/glebianenko-tech/personal-finance/actions/runs/52094733400) and on [main](https://github.com/glebianenko-tech/personal-finance/actions/runs/52095523058) after fast-forward to `bd7182f`. **16/48 complete (33.33%)**. Additional cost €0. TD-001 reassessment is mandatory before DEV-020. RISK-015-01 must be resolved before Production.
 - 29 December 2026 — **DEV-018 Done.** [Transaction history, search and filters](24_DEV-018_History.md) integrated by fast-forward from `e96491b` to `a0c0922`. AR-018-01 through AR-018-09 closed. Product Owner accepted 3/3 local scenarios with mixed evidence for UAT-03. Both required CI jobs passed on the branch and main. [Acceptance and closure report](25_DEV-018_UAT.md#integration-and-closure). **18/48 complete (37.50%)**. Additional cost €0. The [DEV-017 pre-Production financial UAT](23_DEV-017_UAT.md) remains mandatory.
 - 31 December 2026 — **DEV-019 Done.** Transaction lifecycle integrated by fast-forward from `a17685a` to `6726c0f`. Architecture Re-review v3 and independent verification of Automated Acceptance 4/4 passed. Manual DEV-019 UAT waived for integration only. [Acceptance register and CI](27_DEV-019_Acceptance.md). **19/48 complete (39.58%)**. Additional cost €0. All pre-Production obligations remain open, including deferred DEV-017 manual financial UAT.
+
+## Roadmap addendum · 31 December 2026
+
+[Approved D-10](03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser) supersedes previous AI provider and spending assumptions. Keep all 48 tasks. DEV-021–024 cover native TypeScript parsing, recognition, clarification and personal rules. DEV-025–026 require verified free external fallback, privacy and Russian quality checks, quota controls, zero billing and safe local/manual fallback. DEV-027–028 cover debts, credits, repayments, interest and schedules. The first personal release requires the stabilized core and all these capabilities through DEV-028 instead of DEV-020, then mandatory Production readiness. No release authorization. DEV-020 progress remains 19/48 (39.58%), EUR 0 additional cost.

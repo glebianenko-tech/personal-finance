@@ -4,6 +4,8 @@
 
 ## Состояние проекта
 
+**DEV-020 · Implementation under review preparation.** [Audit, replay, recovery and release limits](docs/28_DEV-020_Plan.md). Progress remains 19/48 (39.58%). Additional costs EUR 0. No deployment. [D-10 and first personal release scope](docs/03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser) apply to future tasks only.
+
 **DEV-019 — Done.** Редактирование, мягкое удаление и восстановление операций интегрированы. **19/48 (39,58%)**. Дополнительные расходы €0. Архитектурное ревью v3 и независимая проверка Automated Acceptance 4/4 пройдены. Владелец разрешил пропустить ручную UAT DEV-019 только для интеграции. [План](docs/26_DEV-019_Plan.md) · [Приёмка, CI и обязательства до Production](docs/27_DEV-019_Acceptance.md).
 
 **DEV-018 — Done.** Read-only transaction history, search and filters integrated. **18/48 complete (37.50%)**. Additional cost €0. Independent re-review passed and the Product Owner accepted 3/3 local UAT scenarios. UAT-03 combines owner acceptance with automated verification. [Implementation and PIN investigation](docs/24_DEV-018_History.md) · [Acceptance, integration and release gates](docs/25_DEV-018_UAT.md). All pre-Production obligations remain open.
@@ -34,7 +36,7 @@ DEV-011.C принят владельцем, 9 из 9 проверок. На э�
 - [ERD 1.0](docs/04_ERD_v1.0.md)
 - [UI/UX Prototype 1.0](docs/05_UI_UX_Prototype_v1.0.md)
 - [Implementation Plan 1.0 — утверждённый рабочий план](docs/06_Implementation_Plan_v1.0.md)
-- [Решения DEV-008, включая новую редакцию D-02 о бюджете ИИ](docs/07_DEV-008_Decisions.md)
+- [Historical DEV-008 decisions including D-02, superseded for AI spending by D-10](docs/07_DEV-008_Decisions.md)
 - [DEV-009 — единый отчёт и приёмка авторизации и PIN](docs/08_DEV-009_Auth.md)
 - [D-09 — локальный PIN, согласованные решения и ограничения](docs/09_DEV-009_PIN.md)
 - [DEV-010 — права, результаты и пользовательская приёмка](docs/10_DEV-010_RLS.md)
@@ -133,7 +135,7 @@ npm.cmd run test:auth
 npm.cmd run test:e2e:auth
 ```
 
-Выполняйте по одной. Эти команды пересоздают **только тестовую базу** `personal-finance-schema-test`. Первая сравнивает два развёртывания и сгенерированные типы с `src/lib/supabase/database.types.ts`, проверяет конкурентные записи и повторное применение миграций. В её конце запускается `test:fx` для проверки переходов 011 → 013 → 014 и загрузки курсов с локальным имитатором. Вторая проверяет матрицу прав в SQL и Data API, третья проверяет Auth, четвёртая запускает браузер с настоящим Local Auth. Каждая команда останавливает тестовый стек. Тома основной Local сохраняются.
+Run sequentially. Every local command creates a new disposable `pf-dev020-<random>` project. Hosted CI uses its own empty `personal-finance-schema-test` namespace. A previous run grants no authority to reuse resources. Resolve ownership failures before continuing. Первая сравнивает два развёртывания и сгенерированные типы с `src/lib/supabase/database.types.ts`, проверяет конкурентные записи и повторное применение миграций. В её конце запускается `test:fx` для проверки переходов 011 → 013 → 014 и загрузки курсов с локальным имитатором. Вторая проверяет матрицу прав в SQL и Data API, третья проверяет Auth, четвёртая запускает браузер с настоящим Local Auth. Каждая команда останавливает тестовый стек. Тома основной Local сохраняются.
 
 ## Проверки приложения
 
@@ -180,6 +182,8 @@ npm.cmd run check
 
 ### RISK-015-01 — потеря ключа при закрытии вкладки
 
+**DEV-020 addendum · OPEN.** A minimal IndexedDB marker helps recovery within one storage partition. After authentication and PIN, use «Внести» to check unresolved requests before re-entry. Closing a tab during submission may still interrupt delivery. Missing or cleared storage, eviction, another device or another PWA partition require separate reconciliation. Check future transactions as well. A balance alone cannot establish non-delivery. The following baseline limitation motivated this work.
+
 **Открыт для раннего Production-релиза.** Если закрыть вкладку или очистить sessionStorage до подтверждения операции, UUID может быть утрачен. Сервер мог уже сохранить операцию или ещё получить её. Повторный ввод с новым ключом может создать дубль. Текущий остаток не позволяет исключить будущую запись.
 
 При потере ответа оставить вкладку открытой, проверить результат или перезагрузить эту же вкладку. Если ключ уже утрачен, до повторного ввода сверить запись на сервере. До раннего выпуска Product Owner и архитектор должны оценить остаточный риск и способ восстановления после закрытия вкладки. Приёмка DEV-015 не означает принятия этого риска для Production. [Механизм восстановления](docs/20_DEV-015_Income_Expenses.md#восстановление-после-потери-ответа).
@@ -202,7 +206,7 @@ npm.cmd run check
 
 ### TD-001 (TD-006-01) — анализ типов в ESLint
 
-**Открыт. Повторная оценка перед DEV-012 выполнена 21.12.2026. Следующая обязательная проверка — до начала DEV-020.**
+**OPEN.** [DEV-020 reassessment](docs/28_DEV-020_Plan.md) completed 31 December 2026. typescript-eslint 8.79.0 supports TypeScript below 6.1.0. Keep Babel, ESLint and tsc. Historical DEV-012 assessment follows.
 
 В DEV-006 версия TypeScript 7.0.2 выходила за заявленный диапазон `typescript-eslint` 8.75.0. Babel разбирает синтаксис TS и TSX для ESLint, а `tsc -b` проверяет типы. Специализированные правила ESLint с анализом типов, включая обнаружение необработанных Promise, пока недоступны.
 
@@ -228,7 +232,7 @@ npm.cmd run check
 
 **Перед каждым коммитом** проверьте список файлов, полный снимок индекса и diff, автора и текст коммита. Ищите секреты, пароли, PIN, JWT, ключи и адреса с учётными данными, персональные и финансовые сведения, локальные пути, выгрузки, резервные копии и временные файлы. Проверяйте новые и переименованные файлы, включая двоичные. Используйте локальный поиск и ручную проверку совпадений без вывода секретов в отчёт. При изменении индекса повторите проверку. Не выполняйте commit и push до устранения или разбора всех находок. Правила игнорирования Git не охватывают уже отслеживаемые файлы.
 
-При утечке ключа немедленно отозвать его и создать новый. Для разработки — только вымышленные данные. Local, Preview и Production изолированы. Месячный бюджет ИИ по умолчанию €0. Только владелец может повысить или понизить лимит. Платные вызовы отключены.
+При утечке ключа немедленно отозвать его и создать новый. Для разработки — только вымышленные данные. Local, Preview и Production изолированы. D-10 supersedes earlier AI spending rules. The permanent ceiling is EUR 0. No budget increase, payment method, paid tier, paid fallback or automatic billing is allowed. Disable external inference if free eligibility or pricing is uncertain. Preserve local and manual input.
 
 **Обязательное условие Production (DEV-040 и DEV-041)** — независимое зашифрованное резервное копирование и успешное тестовое восстановление с проверкой данных. До подтверждения обоих результатов выпуск запрещён.
 

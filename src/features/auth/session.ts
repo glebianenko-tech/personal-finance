@@ -136,6 +136,7 @@ export function sessionController(render: (value: State) => void) {
       const key = sessionKey(session.data.session.access_token, data.user.id)
       if (id && id !== key) forget()
       id = key
+      Object.assign(scope,{identity:key})
       await gate(current)
     } catch {
       if (current === version) block()

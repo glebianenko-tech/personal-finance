@@ -1,3 +1,4 @@
+import { testProject } from './test-project.ts'
 import { randomBytes } from 'node:crypto'
 import { exclusive, provision, type localAuth } from './owner.ts'
 import { technicalEmail, isOwner } from '../src/features/auth/login.ts'
@@ -20,11 +21,11 @@ export async function checkAuth(db: string, auth: Local, sql: (v: string) => str
   const setup = (action: 'password' | 'create') =>
     exclusive(db, () => provision(auth, sql, login, action, async () => action === 'password' ? next : initial))
   try {
-    check(db === 'supabase_db_personal-finance-schema-test')
+    check(db === 'supabase_db_'+testProject)
     if (mode === 'browser') {
       phase = 'браузер'
       await setup('create')
-      const adjustmentKey = await browserCheck(auth.key, login, initial)
+      const adjustmentKey = await browserCheck(auth.key, login, initial,sql)
       // Correlate the browser request with the only adjustment in this isolated database.
       phase = 'VER-017-03'
       check(sql(`select r.idempotency_key from operation_requests r

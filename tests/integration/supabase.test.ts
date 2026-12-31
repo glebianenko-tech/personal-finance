@@ -1,3 +1,4 @@
+import { probeProject } from '../../scripts/test-project'
 import { spawnSync } from 'node:child_process'
 import { loadEnv } from 'vite'
 import { beforeAll, expect, it } from 'vitest'
@@ -17,7 +18,7 @@ it('receives PostgREST OpenAPI with the local publishable key', async () => {
 it('executes SELECT 1 as anon in the local database', () => {
   // Pin Docker to a local socket even if the active context points to a remote host.
   const socket = process.platform === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock'
-  const db = process.env.PF_SCHEMA_TEST === '1' ? 'supabase_db_personal-finance-schema-test' : 'supabase_db_personal-finance'
+  const db = process.env.PF_SCHEMA_TEST === '1' ? 'supabase_db_'+probeProject(process.env.PF_PROBE_PROJECT) : 'supabase_db_personal-finance'
   const result = spawnSync('docker', [
     '--host', socket, 'exec', db,
     'psql', '-XAtq', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',

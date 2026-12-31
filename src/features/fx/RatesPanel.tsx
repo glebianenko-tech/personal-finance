@@ -1,3 +1,4 @@
+import { blocked,guarded } from '@/features/transactions/recovery'
 import { useEffect, useRef, useState } from 'react'
 import { Card } from '@/components/ui/card'
 import { FormField } from '@/components/form-field'
@@ -150,8 +151,17 @@ export function RatesPanel({ data,reload,back }: { data:Overview; reload:()=>voi
     setError('')
     setNotice('')
     pendingFx.set(scope,command)
-    const result = await saveFx(command).catch(() => 'unknown')
-    if (!mounted.current || pendingFx.get(scope)!==command) return
+    const live=()=>mounted.current && actions.sessionScope()===scope && pendingFx.get(scope)===command
+    const result = await guarded(scope,actions.ownerId(),live,'fx',command.key,retry===command,
+      ()=>saveFx(command)).catch(()=>'blocked' as const)
+    if (!live()) return
+    if (result==='blocked') {
+      pendingFx.delete(scope)
+      setBusy(false)
+      setRetry(undefined)
+      setError(blocked)
+      return
+    }
     setBusy(false)
     if (result === 'unknown') return setRetry(command)
     pendingFx.delete(scope)

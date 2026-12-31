@@ -95,6 +95,7 @@ export default function TransactionPage() {
     setMessage('')
     setReceipt(undefined)
     let refreshDraft = false
+    let recovered = false
     try {
       const response = await synchronizeRequest(scope,owner,live,entry,canRetry)
       if (!live() || response.state==='cancelled') return
@@ -103,6 +104,11 @@ export default function TransactionPage() {
         setCanRetry(response.canRetry)
         setPhase('retry')
         return
+      }
+      recovered = !entry && response.state!=='empty'
+      if (response.state==='resolved') {
+        setMessage(response.status==='not_saved' ? 'Запрос не был сохранён. Проверьте данные перед повторным вводом.' :
+          response.status==='unchanged' ? 'Запрос выполнен без изменений.' : 'Запрос подтверждён. Обновите соответствующий раздел.')
       }
       refreshDraft = response.state==='empty'
       if (response.state==='rejected') {
@@ -139,7 +145,7 @@ export default function TransactionPage() {
       return
     }
     try {
-      const [data,categories] = await Promise.all([overview(),readCategories()])
+      const [data,categories] = await Promise.all([overview(),readCategories(recovered ? false : {scope,owner,live})])
       if (!live()) return
       if (data==='expired' || categories==='expired') return void actions.verify()
       const accounts = data.accounts.filter(a => !a.snapshot.archived_at)

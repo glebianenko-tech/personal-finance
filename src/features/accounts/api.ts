@@ -1,3 +1,4 @@
+import { validKey } from '@/features/transactions/recovery'
 import { getSupabase } from '@/lib/supabase/client'
 import type { Account, Fields } from './model'
 import { currencies, kinds } from './model'
@@ -35,5 +36,5 @@ export async function writeAccount(request: Pending) {
     if (error.code === '22008') return 'invalid_date'
     return 'unknown'
   }
-  return validAccount(data) ? data : 'unknown'
+  return validAccount(data) && validKey(data.id) && (!('id' in request.payload) || data.id===request.payload.id) ? data : 'unknown'
 }

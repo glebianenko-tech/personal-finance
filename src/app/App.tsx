@@ -2,7 +2,8 @@ import { Card } from '@/components/ui/card'
 import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
 import { LoginPage, primary } from '@/features/auth/LoginPage'
 import { PinManagement, PinPage } from '@/features/auth/PinPage'
-import { lazy, Suspense, useState } from 'react'
+import { observe } from '@/features/transactions/recovery'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Wallet } from 'lucide-react'
 
 const HistoryPage = lazy(() => import('@/features/history/HistoryPage'))
@@ -18,6 +19,8 @@ function Workspace() {
     catch { /* The form will refuse to send if the key cannot be saved. */ }
     return 'accounts'
   })
+  const [unresolved,setUnresolved]=useState(false)
+  useEffect(()=>observe(actions.ownerId(),setUnresolved),[actions])
   const tab = 'min-h-target border-b-2 border-transparent font-medium aria-pressed:border-primary aria-pressed:text-primary'
   return <div className="grid min-w-0 content-start gap-5">
     <nav aria-label="Разделы" className="grid grid-cols-4 text-sm sm:text-base border-b border-border">
@@ -26,6 +29,7 @@ function Workspace() {
       <button className={tab} aria-pressed={page==='history'} onClick={() => setPage('history')}>История</button>
       <button className={tab} aria-pressed={page==='categories' || page==='more'} onClick={() => setPage('more')}>Ещё</button>
     </nav>
+    {unresolved && page!=='entry' && <p>Перед новой записью проверьте результат в разделе «Внести». Если отправка ещё идёт, дождитесь ответа.</p>}
     <Suspense fallback={<p role="status">Загрузка…</p>}>
       {page==='accounts' ? <AccountsPage /> : page==='entry' ? <TransactionPage /> :
         page==='history' ? <HistoryPage /> : page==='categories' ? <CategoriesPage /> :

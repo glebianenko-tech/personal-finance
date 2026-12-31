@@ -1,3 +1,4 @@
+import { testProject } from './test-project.ts'
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -215,13 +216,13 @@ function session(db: string, name: string, query: string, expected = '') {
   })
   const statement = query.replace(/\bk\((\d+)\)/g, "md5('dev008-test-$1')::uuid")
   child.stdin.write("set application_name = '" + name + "'; set statement_timeout='15s'; begin;\n" + statement + ';\n')
-  return { done, finish: () => child.stdin.end('commit;\n') }
+  return { done, finish: (rollback=false) => child.stdin.end(rollback ? 'rollback;\n' : 'commit;\n') }
 }
 
 // A holds the first write until B demonstrably waits on it. Opposite roles
 // are mutually exclusive by type, so B must fail even before A commits.
 export async function runRaces(db: string, sql: (s: string) => string) {
-  if (db !== 'supabase_db_personal-finance-schema-test') throw new Error('Требуется тестовая БД')
+  if (db !== 'supabase_db_'+testProject) throw new Error('Требуется тестовая БД')
   async function until(condition: string) {
     const limit = Date.now() + 10000
     while (Date.now() < limit) {
@@ -255,7 +256,7 @@ export async function runRaces(db: string, sql: (s: string) => string) {
     insert into categories(id,user_id,name,type,parent_id,archived_at)
     select md5('dev008-test-'||i)::uuid,md5('dev008-test-1')::uuid,'Test','expense',
       md5('dev008-test-'||(i-8))::uuid,now() from generate_series(320,321) i;`)
-  async function race([label,first,second,expected,waits=true]:Race) {
+  async function race([label,first,second,expected,waits=true]:Race,rollback=false,invisible?:()=>void) {
     const a = session(db,'dev008_a',first)
     let b
     try {
@@ -264,8 +265,9 @@ export async function runRaces(db: string, sql: (s: string) => string) {
       b.finish()
       if (waits) await until("application_name='dev008_b' and exists(select from pg_stat_activity a where a.application_name='dev008_a' and a.pid=any(pg_blocking_pids(pg_stat_activity.pid)))")
       else await b.done
+      invisible?.()
     } finally {
-      a.finish()
+      a.finish(rollback)
     }
     const result = await Promise.all([a.done,b.done])
     if (result[0] !== 'ok' || result[1] !== expected) throw new Error(label + ' ' + result.join('/'))
@@ -348,4 +350,43 @@ export async function runRaces(db: string, sql: (s: string) => string) {
       or not exists(select from accounts where id=md5('dev008-test-121')::uuid and description='X' and name='Test')
     then raise exception 'PF_TEST_account_races'; end if;
   end $$;`)
+  // Observe both sessions while B is verifiably blocked on A. A third connection must see no effects.
+  const baseline = totals()
+  const resolveAccount = (key:number,state:string) => owner + `do $$ begin
+    if public.resolve_command(k(${key}),jsonb_build_object('owner',k(1),'family','account'))
+      is distinct from '{"family":"account","state":"${state}"}'::jsonb then raise exception 'PF_TEST_resolution'; end if;
+    end $$`
+  const createAt = (key:number) => create.replace('k(128)','k('+key+')')
+  const tests:Race[] = [
+    ['account before resolver',createAt(2100),resolveAccount(2100,'saved'),'ok'],
+    ['resolver before account',resolveAccount(2101,'not_saved'),createAt(2101),'P0001:payload_conflict'],
+    ['two resolvers',resolveAccount(2102,'not_saved'),resolveAccount(2102,'not_saved'),'ok'],
+    ['account versus category',createAt(2103),addChild(316,2103),'P0001:payload_conflict'],
+    ['rollback before blocked account',createAt(2104),createAt(2104),'ok'],
+    ['rollback before resolver',createAt(2105),resolveAccount(2105,'not_saved'),'ok'],
+    ['account versus manual',createAt(2106),recordExpense(2106),'P0001:payload_conflict'],
+    ['account versus FX',createAt(2107),rate.replace('gen_random_uuid()','k(2107)'),'P0001:payload_conflict'],
+  ]
+  for (const [i,test] of tests.entries()) {
+    const pre=totals().join()
+    await race(test,i===4 || i===5,()=>{
+      if (pre!==totals().join()) throw new Error('PF_TEST_020_visibility')
+      console.log('DEV-020 pg_blocking_pids verified, no partial visibility:',test[0])
+    })
+    const applied=![1,2,5].includes(i)
+    const result=sql(`select r.request_family,r.completed_at is not null,
+      (select count(*) from audit_log where request_id=r.id),
+      (select count(*) from audit_log l join accounts a on l.entity_id=a.id
+        where l.request_id=r.id and l.entity_type='accounts' and a.id::text=r.result->>'id'
+          and l.action='create' and l.old_data is null and l.new_data=r.result->'snapshot'),
+      (select count(*) from audit_log l join transactions t on l.entity_id=t.id
+        where l.request_id=r.id and l.entity_type='transactions' and t.to_account_id::text=r.result->>'id'
+          and t.version=1 and t.type='opening' and t.to_amount=1 and t.to_amount_eur=1 and t.deleted_at is null
+          and l.action='create' and l.old_data is null and l.new_data=pf_internal.fx_snapshot(t)),
+      coalesce(r.result->>'balance',r.result->>'state')
+      from operation_requests r where idempotency_key=md5('dev008-test-${2100+i}')::uuid`)
+    if (result!==(applied?'account|t|2|1|1|1.00':'account|t|0|0|0|not_saved')) throw new Error('PF_TEST_020_state_'+i)
+  }
+  if (totals().map((n,i)=>n-baseline[i]!).join()!=='8,10,5') throw new Error('PF_TEST_020_totals')
+  console.log('DEV-020 verified 8 requests, 3 tombstones, 10 matching audit snapshots and 5 distinct openings of 1.00 EUR.')
 }
