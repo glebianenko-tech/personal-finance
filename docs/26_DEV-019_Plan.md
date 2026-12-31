@@ -1,8 +1,8 @@
 # DEV-019 — Transaction lifecycle implementation plan
 
-**Status on 31 December 2026.** Independent Architecture Review v2 returned CONDITIONAL PASS. Remediation targets AR-019-01 through AR-019-03. Independent Architecture Re-review v3 and subsequent Product Owner UAT pending. Accepted progress remains 18/48 (37.50%). Additional cost €0.
+**Closed on 31 December 2026.** Architecture Re-review v3 passed and AR-019-01 through AR-019-03 are closed. Independent verification confirmed Automated Acceptance 4/4. The owner waived manual DEV-019 UAT for integration only. [Acceptance register and integration](27_DEV-019_Acceptance.md). Progress 19/48 (39.58%). Additional cost €0.
 
-The approved baseline is `a17685a751b54f20834822401e58f31422160842`. HEAD, local main and remote main matched it before branch creation. The initial working tree was clean. Work is isolated on `dev-019-transaction-lifecycle`. No release, commit, push or merge is authorized. DEV-020 has not started.
+The approved baseline is `a17685a751b54f20834822401e58f31422160842`. HEAD, local main and remote main matched it before branch creation. The initial working tree was clean. Implementation was isolated on `dev-019-transaction-lifecycle`. The initial implementation authorization excluded integration. The subsequent authorization covers integration only. DEV-020 has not started.
 
 ## Scope and dependencies
 
@@ -94,7 +94,9 @@ Keep ADR-013/014, RISK-015-01, RISK-009-01, TD-001, BUG-007-01, TL-008-01, TECH-
 - Opening and adjustment stay on their original account. Adjustment previews use the optional `exclude` ID, checked against an active adjustment of this owner and account. A zero-difference deletion carries the preview for a fresh comparison. A general explicit deletion is independently available. Changes to one side do not alter another side's stored valuation. A missing quote remains missing until a relevant financial change or confirmed completion.
 - [History](../src/features/history/HistoryPage.tsx) retains applied filters and refreshes from the first page after confirmation. The detail screen reloads from the server with balances. Uncertain replies use the existing resolver in «Внести». Rejected edits offer a fresh read. History and balances are derived from committed rows. No separate statistics engine, audit browser or offline financial store was introduced.
 
-## Owner UAT after independent review
+## Approved acceptance scenarios
+
+The four UAT references in the criteria identify the scenarios below. All four were executed as Automated Acceptance.
 
 Use synthetic Local data only after the migration has been authorized for that environment. Keep the deferred DEV-017 protocol separate.
 
@@ -103,7 +105,7 @@ Use synthetic Local data only after the migration has been authorized for that e
 3. Измените знак начального остатка. Попробуйте дату позже первой операции, затем ноль и отмену удаления. Сверьте корректировку без её собственного влияния. Измените остаток в другой вкладке перед подтверждением и проверьте отказ.
 4. После подтверждённой записи сравните остатки и историю. Отдельно проверьте запрет восстановления при архивном счёте или категории. Убедитесь, что отказ не меняет ни одну сторону перевода.
 
-Physical iPhone Safari, Android Chrome, installed PWA, full accessibility, independent review and manual UAT remain unverified. No commit, push, merge, Preview or Production authorization is implied.
+At this stage physical iPhone Safari, Android Chrome, installed PWA, full accessibility, independent review and manual UAT were unverified. No commit, push, merge, Preview or Production authorization is implied.
 
 ## Automated verification · 30 December 2026
 
@@ -160,4 +162,4 @@ The eight cases must produce exactly eight completed requests, eight audit recor
 | npm run test:auth | PASS. The existing throttling risk remains open. The local service returned no HTTP 429 for 31 rejected password grants. |
 | npm run test:e2e:auth | PASS. Local PostgreSQL and Auth, paired edit and recovery through PIN, deletion and restoration, balances, history, zero cancellation and three-tab lockout. |
 
-The full baseline patch includes the revised 019 migration. Only the temporary schema-test databases were reset under the owner's permission. The v3 package includes fresh gate logs and file hashes comparing the candidate to v2. No Product Owner UAT, deployment, commit, push or merge took place. Accepted progress stays at 18/48 (37.50%), additional costs €0. All listed risks, deferred DEV-017 UAT and pre-Production obligations remain open.
+The full baseline patch includes the revised 019 migration. Only the temporary schema-test databases were reset under the owner's permission. The v3 package includes fresh gate logs and file hashes comparing the candidate to v2. At v3 submission no Product Owner UAT, deployment, commit, push or merge had taken place. Accepted progress then stood at 18/48 (37.50%), additional costs €0. All listed risks, deferred DEV-017 UAT and pre-Production obligations remain open.

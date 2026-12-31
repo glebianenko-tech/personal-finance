@@ -4,7 +4,7 @@
 
 ## Состояние проекта
 
-**DEV-019 — v2 conditional pass. Remediation pending independent Architecture Re-review v3 and subsequent Product Owner UAT.** Transaction detail, editing, soft deletion and restoration. [Plan, acceptance criteria and verification](docs/26_DEV-019_Plan.md). Accepted progress stays at 18/48 (37.50%). Additional cost €0. No deployment.
+**DEV-019 — Done.** Редактирование, мягкое удаление и восстановление операций интегрированы. **19/48 (39,58%)**. Дополнительные расходы €0. Архитектурное ревью v3 и независимая проверка Automated Acceptance 4/4 пройдены. Владелец разрешил пропустить ручную UAT DEV-019 только для интеграции. [План](docs/26_DEV-019_Plan.md) · [Приёмка, CI и обязательства до Production](docs/27_DEV-019_Acceptance.md).
 
 **DEV-018 — Done.** Read-only transaction history, search and filters integrated. **18/48 complete (37.50%)**. Additional cost €0. Independent re-review passed and the Product Owner accepted 3/3 local UAT scenarios. UAT-03 combines owner acceptance with automated verification. [Implementation and PIN investigation](docs/24_DEV-018_History.md) · [Acceptance, integration and release gates](docs/25_DEV-018_UAT.md). All pre-Production obligations remain open.
 
