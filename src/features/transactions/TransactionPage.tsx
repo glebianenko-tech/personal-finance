@@ -11,6 +11,7 @@ import { displayDate, formatDateInput, parseDate, today } from '@/lib/dateTime'
 import { netChange, positiveAmount, type AdjustmentReceipt, type Entry, type Receipt } from './api'
 import { synchronizeRequest } from './pending'
 import { AdjustmentStatus } from './AdjustmentStatus'
+import { TextParserPreview } from '@/features/text-parser/TextParserPreview'
 
 const choices = new WeakMap<object,Pick<Entry,'account'|'type'> & { toAccount:string }>()
 const messages:Record<string,string> = {
@@ -243,6 +244,7 @@ export default function TransactionPage() {
       <button className={primary} onClick={() => void run()}>{phase==='failed' ? 'Обновить' :
         canRetry ? 'Повторить сохранение' : 'Проверить результат'}</button>
     </>}
+    {phase==='ready' && confirmation==='none' && <TextParserPreview />}
     {lists && (phase==='ready' || busy) && (!lists.accounts.length ?
       <p>Сначала добавьте счёт в разделе «Счета».</p> :
       <form noValidate autoComplete="off" onChange={e => {

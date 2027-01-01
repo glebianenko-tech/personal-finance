@@ -1,6 +1,7 @@
 import { test,expect,type Page } from '@playwright/test'
 import { randomInt,randomUUID } from 'node:crypto'
 import { accountData } from './fx'
+import { previewRegression } from './text-parser'
 
 test('stale and incomplete totals, attribution, manual rate validation and retry',async ({page}) => {
   await page.setViewportSize({ width:320,height:800 })
@@ -62,6 +63,70 @@ test.beforeEach(async ({ context }) => {
   await context.route('**/rpc/read_account_overview*',route => route.fulfill({ json:accountData([item]) }))
 })
 
+test('parser: empty lists, navigation, offline lock and logout clear the preview',async ({page,context})=>{
+  await page.route('**/rpc/read_account_overview*',route=>route.fulfill({json:accountData([])}))
+  await page.route('**/rpc/initialize_categories*',route=>route.fulfill({json:{initialized:true}}))
+  await page.route('**/rest/v1/categories?*',route=>route.fulfill({json:[]}))
+  await login(page)
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  const open=async()=>{
+    await click('Внести')
+    await expect(page.getByText('Сначала добавьте счёт в разделе «Счета».')).toBeVisible()
+    await click('Разобрать текст')
+    await expect(page.locator('#entry-text')).toHaveValue('')
+    await page.locator('#entry-text').fill('Кофе 4 евро')
+    await click('Разобрать')
+  }
+  await open()
+  await click('Счета')
+  await open()
+  await context.setOffline(true)
+  await expect(page.getByText('Нет подключения к интернету')).toBeVisible()
+  await expect(page.locator('#text-preview')).toHaveCount(0)
+  await context.setOffline(false)
+  await open()
+  await click('Выйти')
+  await expect(page.locator('#login')).toBeVisible()
+  await expect(page.locator('#text-preview')).toHaveCount(0)
+  // A fresh session gets neither the previous input nor the preview.
+  await page.route('**/auth/v1/**',route=>{
+    const user={id:'second-fixture',app_metadata:{personal_finance_owner:true}}
+    if (new URL(route.request().url()).pathname.endsWith('/user')) return route.fulfill({json:user})
+    const claims={sub:user.id,session_id:randomUUID(),exp:Math.floor(Date.now()/1000)+3600}
+    const token='fixture.'+Buffer.from(JSON.stringify(claims)).toString('base64url')+'.test'
+    return route.fulfill({json:{user,access_token:token,refresh_token:randomUUID(),expires_in:3600}})
+  })
+  await login(page)
+  await click('Внести')
+  await click('Разобрать текст')
+  await expect(page.locator('#entry-text')).toHaveValue('')
+  await expect(page.locator('#text-preview [role=status]')).toBeEmpty()
+})
+
+test('parser: PIN and page restoration discard input before unlocking',async ({page})=>{
+  const pin=String(randomInt(10000)).padStart(4,'0')
+  await page.route('**/rpc/initialize_categories*',route=>route.fulfill({json:{initialized:true}}))
+  await page.route('**/rest/v1/categories?*',route=>route.fulfill({json:[]}))
+  await login(page,pin)
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  await click('Внести')
+  await click('Разобрать текст')
+  await page.locator('#entry-text').fill('Кофе 4 евро')
+  await click('Разобрать')
+  await page.evaluate(()=>{
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('pageshow'))
+  })
+  await expect(page.locator('#pin')).toBeVisible()
+  await expect(page.locator('#text-preview')).toHaveCount(0)
+  await page.locator('#pin').fill(pin)
+  await click('Продолжить')
+  await click('Внести')
+  await click('Разобрать текст')
+  await expect(page.locator('#entry-text')).toHaveValue('')
+  await expect(page.locator('#text-preview [role=status]')).toBeEmpty()
+})
+
 test('manual entry: fields, dates, category paths, exact retry and remembered selection',async ({page}) => {
   await page.setViewportSize({ width:320,height:800 })
   const root = { id:randomUUID(),type:'expense',parent_id:null,name:'Питание',archived_at:null,version:1 }
@@ -99,9 +164,17 @@ test('manual entry: fields, dates, category paths, exact retry and remembered se
   await page.locator('#entry-description').fill('Тест')
   await page.locator('#entry-date').fill('01012100')
   await page.locator('#entry-amount').fill('15,09')
+  await previewRegression(page)
+  await expect(account).toHaveValue(item.id)
+  await expect(category).toHaveValue(income.id)
+  await expect(page.locator('#entry-amount')).toHaveValue('15,09')
+  await expect(page.locator('#entry-description')).toHaveValue('Тест')
+  expect(calls).toHaveLength(0)
   await expect(page.getByText('До этой даты операция не повлияет на остаток.')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
   await click('Сохранить')
+  await expect(page.getByText('Повторить сохранение')).toBeVisible()
+  await expect(page.locator('#text-preview')).toHaveCount(0)
   await click('Повторить сохранение')
   await expect(page.getByText('Операция сохранена')).toBeVisible()
   await expect(page.getByText(/Нет курса на дату операции/)).toBeVisible()
@@ -589,6 +662,7 @@ for (const outcome of ['stale_account','stale_category','invalid_receipt','inval
       await fill()
       await expect(save).toBeDisabled()
       const confirm = page.getByLabel(/Подтверждаю новую операцию/)
+      await expect(page.locator('#text-preview')).toHaveCount(0)
       await confirm.check()
       await page.locator('#entry-description').fill('Исправлено')
       await expect(save).toBeDisabled()

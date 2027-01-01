@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto'
+import { checkTextParser } from './check-text-parser.ts'
 import { checkRecovery,evidence,notificationFault,verifyFault } from './check-recovery.ts'
 import { chromium, type Page } from '@playwright/test'
 import { createServer } from 'vite'
@@ -182,6 +183,7 @@ export async function browserCheck(key: string, login: string, password: string,
     await page.locator('#entry-category').selectOption({ label:'Питание' })
     await page.locator('#entry-amount').fill('0,05')
     await page.locator('#entry-description').fill('Manual fixture')
+    const verifyManualControl=await checkTextParser(page,sql)
     let proof=evidence(sql,'expense')
     await notificationFault(page)
     let manualKey = ''
@@ -216,6 +218,7 @@ export async function browserCheck(key: string, login: string, password: string,
     await verifyFault(page,1)
     proof.verify()
     await page.getByText('Остаток · Locked fixture · −1 234,61 USD').waitFor()
+    verifyManualControl()
     if (!recovered) throw new Error()
     await click('Счета')
     console.log('Расход, потеря ответа, перезагрузка, PIN и восстановление по ключу проверены.')
