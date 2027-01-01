@@ -4,6 +4,8 @@
 
 ## Состояние проекта
 
+**DEV-021 · Локальный разбор текста.** В разделе «Внести» доступен предпросмотр без записи операций. Ручной ввод сохранён. [Приёмка, CI и обязательства до Production](docs/31_DEV-021_Acceptance.md). Подтверждённый прогресс **20/48 (41,67%)**. После успешной интеграции документации и независимого закрытия QA Lead прогресс составит **21/48 (43,75%)**. Дополнительные расходы EUR 0. Выпуска не было.
+
 **DEV-020 · Audit, idempotency and recovery.** [Independent acceptance and integration](docs/29_DEV-020_Acceptance.md) passed for the implementation. All six groups passed. The project total becomes **20/48 (41.67%)** only when both required main checks pass for this documentation commit. Additional cost EUR 0. No deployment. [Recovery limits](docs/28_DEV-020_Plan.md#remaining-risk-register) remain in force. [D-10](docs/03_Solution_Architecture_v1.0.md#d-10--zero-cost-hybrid-ai-parser) fixes AI spending at EUR 0. The first personal release requires the scope through DEV-028 and subsequent readiness checks.
 
 **DEV-019 — Done.** Редактирование, мягкое удаление и восстановление операций интегрированы. **19/48 (39,58%)**. Дополнительные расходы €0. Архитектурное ревью v3 и независимая проверка Automated Acceptance 4/4 пройдены. Владелец разрешил пропустить ручную UAT DEV-019 только для интеграции. [План](docs/26_DEV-019_Plan.md) · [Приёмка, CI и обязательства до Production](docs/27_DEV-019_Acceptance.md).
